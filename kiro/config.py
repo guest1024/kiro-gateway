@@ -567,8 +567,29 @@ def get_aws_sso_oidc_url(region: str) -> str:
 
 
 def get_kiro_api_host(region: str) -> str:
-    """Return API host for the specified region."""
-    return KIRO_API_HOST_TEMPLATE.format(region=region)
+    """
+    Return Q API host for the specified region.
+
+    Handles special regions (gov, iso) that use non-standard endpoints.
+    Source: cockpit-tools kiro_oauth.rs runtime_endpoint_for_region()
+
+    Args:
+        region: AWS region string (e.g., "us-east-1")
+
+    Returns:
+        Full HTTPS endpoint URL for the Q API in that region
+    """
+    _REGION_ENDPOINTS: Dict[str, str] = {
+        "us-east-1":       "https://q.us-east-1.amazonaws.com",
+        "eu-central-1":    "https://q.eu-central-1.amazonaws.com",
+        "us-gov-east-1":   "https://q-fips.us-gov-east-1.amazonaws.com",
+        "us-gov-west-1":   "https://q-fips.us-gov-west-1.amazonaws.com",
+        "us-iso-east-1":   "https://q.us-iso-east-1.c2s.ic.gov",
+        "us-isob-east-1":  "https://q.us-isob-east-1.sc2s.sgov.gov",
+        "us-isof-south-1": "https://q.us-isof-south-1.csp.hci.ic.gov",
+        "us-isof-east-1":  "https://q.us-isof-east-1.csp.hci.ic.gov",
+    }
+    return _REGION_ENDPOINTS.get(region, KIRO_API_HOST_TEMPLATE.format(region=region))
 
 
 def get_kiro_q_host(region: str) -> str:

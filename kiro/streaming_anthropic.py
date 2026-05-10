@@ -215,7 +215,7 @@ async def stream_kiro_to_anthropic(
                 "stop_sequence": None,
                 "usage": {
                     "input_tokens": input_tokens,
-                    "output_tokens": 0
+                    "output_tokens": 1
                 }
             }
         })
@@ -227,6 +227,14 @@ async def stream_kiro_to_anthropic(
                 
                 # Close thinking block if it was open and we're now getting regular content
                 if thinking_block_started and thinking_block_index is not None:
+                    yield format_sse_event("content_block_delta", {
+                        "type": "content_block_delta",
+                        "index": thinking_block_index,
+                        "delta": {
+                            "type": "signature_delta",
+                            "signature": thinking_signature
+                        }
+                    })
                     yield format_sse_event("content_block_stop", {
                         "type": "content_block_stop",
                         "index": thinking_block_index
@@ -273,7 +281,7 @@ async def stream_kiro_to_anthropic(
                             "content_block": {
                                 "type": "thinking",
                                 "thinking": "",
-                                "signature": thinking_signature
+                                "signature": ""
                             }
                         })
                         thinking_block_started = True
@@ -292,6 +300,14 @@ async def stream_kiro_to_anthropic(
                     # Include thinking as regular text content
                     # Close thinking block if it was open (shouldn't happen in this mode)
                     if thinking_block_started and thinking_block_index is not None:
+                        yield format_sse_event("content_block_delta", {
+                            "type": "content_block_delta",
+                            "index": thinking_block_index,
+                            "delta": {
+                                "type": "signature_delta",
+                                "signature": thinking_signature
+                            }
+                        })
                         yield format_sse_event("content_block_stop", {
                             "type": "content_block_stop",
                             "index": thinking_block_index
@@ -326,6 +342,14 @@ async def stream_kiro_to_anthropic(
             elif event.type == "tool_use" and event.tool_use:
                 # Close thinking block if open
                 if thinking_block_started and thinking_block_index is not None:
+                    yield format_sse_event("content_block_delta", {
+                        "type": "content_block_delta",
+                        "index": thinking_block_index,
+                        "delta": {
+                            "type": "signature_delta",
+                            "signature": thinking_signature
+                        }
+                    })
                     yield format_sse_event("content_block_stop", {
                         "type": "content_block_stop",
                         "index": thinking_block_index
@@ -531,6 +555,14 @@ async def stream_kiro_to_anthropic(
         if bracket_tool_calls:
             # Close thinking block if open
             if thinking_block_started and thinking_block_index is not None:
+                yield format_sse_event("content_block_delta", {
+                    "type": "content_block_delta",
+                    "index": thinking_block_index,
+                    "delta": {
+                        "type": "signature_delta",
+                        "signature": thinking_signature
+                    }
+                })
                 yield format_sse_event("content_block_stop", {
                     "type": "content_block_stop",
                     "index": thinking_block_index
@@ -593,6 +625,14 @@ async def stream_kiro_to_anthropic(
         
         # Close thinking block if still open
         if thinking_block_started and thinking_block_index is not None:
+            yield format_sse_event("content_block_delta", {
+                "type": "content_block_delta",
+                "index": thinking_block_index,
+                "delta": {
+                    "type": "signature_delta",
+                    "signature": thinking_signature
+                }
+            })
             yield format_sse_event("content_block_stop", {
                 "type": "content_block_stop",
                 "index": thinking_block_index
@@ -643,8 +683,12 @@ async def stream_kiro_to_anthropic(
             stop_reason = "end_turn"
         
         # Send message_delta with stop_reason and usage
+        # Include input_tokens so the Anthropic SDK can update the final message.usage
+        # with the corrected value (derived from contextUsagePercentage, more accurate
+        # than the tiktoken estimate sent in message_start).
         usage_payload = {
-            "output_tokens": output_tokens
+            "output_tokens": output_tokens,
+            "input_tokens": input_tokens,
         }
         usage_payload.update(upstream_cache_usage)
 

@@ -972,3 +972,124 @@ class KiroAuthManager:
     def auth_type(self) -> AuthType:
         """Authentication type (KIRO_DESKTOP or AWS_SSO_OIDC)."""
         return self._auth_type
+
+    async def verify_account_status(self) -> dict:
+        """
+        Verify account status and fetch usage limits via Kiro getUsageLimits API.
+
+        Calls GET /getUsageLimits to check if the account is active and retrieve
+        quota information. A 403 response indicates the account is banned or suspended.
+
+        Source: cockpit-tools kiro_oauth.rs fetch_usage_limits_via_runtime()
+
+        Returns:
+            Dict with keys:
+            - "ok" (bool): True if account is active
+            - "banned" (bool): True if account is banned (403 response)
+            - "email" (str | None): User email from response
+            - "user_id" (str | None): User ID from response
+            - "plan_name" (str | None): Subscription plan name
+            - "credits_total" (float | None): Total prompt credits
+            - "credits_used" (float | None): Used prompt credits
+            - "error" (str | None): Error message if request failed
+
+        Raises:
+            ValueError: If profile_arn is not set (required for getUsageLimits)
+
+        Example:
+            >>> status = await auth_manager.verify_account_status()
+            >>> if status["banned"]:
+            ...     print("Account is banned:", status["error"])
+            >>> elif status["ok"]:
+            ...     print(f"Credits: {status['credits_used']}/{status['credits_total']}")
+        """
+        if not self._profile_arn:
+            raise ValueError(
+                "profile_arn is required for getUsageLimits. "
+                "AWS SSO / Builder ID accounts do not support this endpoint."
+            )
+
+        access_token = await self.get_access_token()
+        url = (
+            f"{self._api_host}/getUsageLimits"
+            f"?origin=AI_EDITOR"
+            f"&profileArn={self._profile_arn}"
+            f"&resourceType=AGENTIC_REQUEST"
+            f"&isEmailRequired=true"
+        )
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    url,
+                    headers={"Authorization": f"Bearer {access_token}"},
+                )
+        except httpx.RequestError as e:
+            logger.warning(f"getUsageLimits request failed: {e}")
+            return {"ok": False, "banned": False, "error": str(e),
+                    "email": None, "user_id": None, "plan_name": None,
+                    "credits_total": None, "credits_used": None}
+
+        if response.status_code == 403:
+            # 403 = account banned or suspended
+            reason = None
+            try:
+                body = response.json()
+                reason = (
+                    body.get("reason")
+                    or body.get("message")
+                    or body.get("errorMessage")
+                )
+            except Exception:
+                pass
+            logger.warning(f"Account banned/suspended (403): {reason}")
+            return {"ok": False, "banned": True, "error": reason or "Account banned",
+                    "email": None, "user_id": None, "plan_name": None,
+                    "credits_total": None, "credits_used": None}
+
+        if response.status_code != 200:
+            logger.warning(f"getUsageLimits returned {response.status_code}")
+            return {"ok": False, "banned": False,
+                    "error": f"HTTP {response.status_code}",
+                    "email": None, "user_id": None, "plan_name": None,
+                    "credits_total": None, "credits_used": None}
+
+        try:
+            data = response.json()
+        except Exception as e:
+            return {"ok": False, "banned": False, "error": f"JSON parse error: {e}",
+                    "email": None, "user_id": None, "plan_name": None,
+                    "credits_total": None, "credits_used": None}
+
+        # Extract user info
+        user_info = data.get("userInfo", {})
+        email = user_info.get("email")
+        user_id = user_info.get("userId")
+
+        # Extract subscription info
+        sub_info = data.get("subscriptionInfo", {})
+        plan_name = sub_info.get("subscriptionTitle") or sub_info.get("subscriptionName")
+
+        # Extract usage from usageBreakdownList[0]
+        credits_total: Optional[float] = None
+        credits_used: Optional[float] = None
+        breakdown_list = data.get("usageBreakdownList", [])
+        if breakdown_list:
+            first = breakdown_list[0]
+            credits_total = first.get("usageLimitWithPrecision") or first.get("usageLimit")
+            credits_used = first.get("currentUsageWithPrecision") or first.get("currentUsage")
+
+        logger.info(
+            f"Account status OK: email={email}, plan={plan_name}, "
+            f"credits={credits_used}/{credits_total}"
+        )
+        return {
+            "ok": True,
+            "banned": False,
+            "error": None,
+            "email": email,
+            "user_id": user_id,
+            "plan_name": plan_name,
+            "credits_total": credits_total,
+            "credits_used": credits_used,
+        }
