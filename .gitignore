@@ -4,6 +4,7 @@
 credentials.json
 state.json
 
+.venv 
 # IDE
 .vscode/
 .idea/
