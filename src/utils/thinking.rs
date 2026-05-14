@@ -1,0 +1,261 @@
+use std::collections::VecDeque;
+
+const OPEN_TAGS: &[&str] = &[
+    "<thinking>",
+    "<think>",
+    "<reasoning>",
+    "<reflection>",
+];
+
+const CLOSE_TAGS: &[(&str, &str)] = &[
+    ("<thinking>", "</thinking>"),
+    ("<think>", "</think>"),
+    ("<reasoning>", "</reasoning>"),
+    ("<reflection>", "</reflection>"),
+];
+
+const INITIAL_BUFFER_SIZE: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParserState {
+    PreContent,
+    InThinking,
+    Streaming,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ThinkingParseResult {
+    pub thinking_content: Option<String>,
+    pub regular_content: Option<String>,
+    pub is_first_thinking_chunk: bool,
+    pub is_last_thinking_chunk: bool,
+}
+
+pub struct ThinkingParser {
+    state: ParserState,
+    buffer: String,
+    open_tag_used: Option<&'static str>,
+    close_tag_used: Option<&'static str>,
+    has_emitted_thinking: bool,
+    buffer_chars_seen: usize,
+}
+
+impl ThinkingParser {
+    pub fn new() -> Self {
+        Self {
+            state: ParserState::PreContent,
+            buffer: String::new(),
+            open_tag_used: None,
+            close_tag_used: None,
+            has_emitted_thinking: false,
+            buffer_chars_seen: 0,
+        }
+    }
+
+    pub fn feed(&mut self, chunk: &str) -> ThinkingParseResult {
+        match self.state {
+            ParserState::PreContent => self.feed_pre_content(chunk),
+            ParserState::InThinking => self.feed_in_thinking(chunk),
+            ParserState::Streaming => ThinkingParseResult {
+                regular_content: Some(chunk.to_string()),
+                ..Default::default()
+            },
+        }
+    }
+
+    pub fn finalize(&mut self) -> ThinkingParseResult {
+        match self.state {
+            ParserState::PreContent => {
+                let leftover = std::mem::take(&mut self.buffer);
+                self.state = ParserState::Streaming;
+                if leftover.is_empty() {
+                    ThinkingParseResult::default()
+                } else {
+                    ThinkingParseResult {
+                        regular_content: Some(leftover),
+                        ..Default::default()
+                    }
+                }
+            }
+            ParserState::InThinking => {
+                let leftover = std::mem::take(&mut self.buffer);
+                self.state = ParserState::Streaming;
+                ThinkingParseResult {
+                    thinking_content: if leftover.is_empty() { None } else { Some(leftover) },
+                    is_last_thinking_chunk: true,
+                    ..Default::default()
+                }
+            }
+            ParserState::Streaming => ThinkingParseResult::default(),
+        }
+    }
+
+    fn feed_pre_content(&mut self, chunk: &str) -> ThinkingParseResult {
+        self.buffer.push_str(chunk);
+        self.buffer_chars_seen += chunk.len();
+
+        let trimmed_start = self.buffer.trim_start_matches(|c: char| c.is_whitespace());
+        let leading_ws_len = self.buffer.len() - trimmed_start.len();
+
+        for tag in OPEN_TAGS {
+            if trimmed_start.starts_with(tag) {
+                let close_tag = CLOSE_TAGS
+                    .iter()
+                    .find(|(o, _)| o == tag)
+                    .map(|(_, c)| *c)
+                    .unwrap_or("</thinking>");
+
+                self.open_tag_used = Some(tag);
+                self.close_tag_used = Some(close_tag);
+                self.state = ParserState::InThinking;
+
+                let after_tag_idx = leading_ws_len + tag.len();
+                let after_tag = self.buffer[after_tag_idx..].to_string();
+                self.buffer.clear();
+
+                return self.feed_in_thinking(&after_tag);
+            }
+        }
+
+        let could_match = OPEN_TAGS
+            .iter()
+            .any(|tag| tag.starts_with(trimmed_start) && !trimmed_start.is_empty());
+
+        if !could_match || self.buffer_chars_seen >= INITIAL_BUFFER_SIZE {
+            let out = std::mem::take(&mut self.buffer);
+            self.state = ParserState::Streaming;
+            return ThinkingParseResult {
+                regular_content: if out.is_empty() { None } else { Some(out) },
+                ..Default::default()
+            };
+        }
+
+        ThinkingParseResult::default()
+    }
+
+    fn feed_in_thinking(&mut self, chunk: &str) -> ThinkingParseResult {
+        self.buffer.push_str(chunk);
+        let close_tag = self.close_tag_used.unwrap_or("</thinking>");
+
+        if let Some(close_pos) = self.buffer.find(close_tag) {
+            let thinking_part = self.buffer[..close_pos].to_string();
+            let after_close = self.buffer[close_pos + close_tag.len()..].to_string();
+            self.buffer.clear();
+            self.state = ParserState::Streaming;
+
+            let is_first = !self.has_emitted_thinking && !thinking_part.is_empty();
+            if !thinking_part.is_empty() {
+                self.has_emitted_thinking = true;
+            }
+
+            return ThinkingParseResult {
+                thinking_content: if thinking_part.is_empty() { None } else { Some(thinking_part) },
+                regular_content: if after_close.is_empty() { None } else { Some(after_close) },
+                is_first_thinking_chunk: is_first,
+                is_last_thinking_chunk: true,
+            };
+        }
+
+        let safe_len = self.buffer.len().saturating_sub(close_tag.len());
+        if safe_len == 0 {
+            return ThinkingParseResult::default();
+        }
+
+        let safe_part = self.buffer[..safe_len].to_string();
+        let remaining = self.buffer[safe_len..].to_string();
+        self.buffer = remaining;
+
+        let is_first = !self.has_emitted_thinking && !safe_part.is_empty();
+        if !safe_part.is_empty() {
+            self.has_emitted_thinking = true;
+        }
+
+        ThinkingParseResult {
+            thinking_content: Some(safe_part),
+            is_first_thinking_chunk: is_first,
+            ..Default::default()
+        }
+    }
+}
+
+impl Default for ThinkingParser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn build_thinking_injection(budget_tokens: u32) -> String {
+    format!(
+        "<thinking_mode>enabled</thinking_mode>\n<max_thinking_length>{}</max_thinking_length>\n<thinking_instruction>Think in English for better reasoning quality.</thinking_instruction>\n\n",
+        budget_tokens
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_no_thinking_block() {
+        let mut p = ThinkingParser::new();
+        let r = p.feed("Hello world this is a regular response without thinking");
+        let f = p.finalize();
+        let combined: String = vec![r.regular_content, f.regular_content]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(combined.contains("Hello world"));
+    }
+
+    #[test]
+    fn test_complete_thinking_block_one_chunk() {
+        let mut p = ThinkingParser::new();
+        let r = p.feed("<thinking>I am thinking</thinking>Final answer");
+        assert_eq!(r.thinking_content.as_deref(), Some("I am thinking"));
+        assert_eq!(r.regular_content.as_deref(), Some("Final answer"));
+        assert!(r.is_last_thinking_chunk);
+    }
+
+    #[test]
+    fn test_thinking_split_across_chunks() {
+        let mut p = ThinkingParser::new();
+        let r1 = p.feed("<thinking>part1");
+        let r2 = p.feed(" part2</thinking>answer");
+
+        let total_thinking: String = vec![r1.thinking_content, r2.thinking_content]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(total_thinking.contains("part1"));
+        assert!(total_thinking.contains("part2"));
+        assert_eq!(r2.regular_content.as_deref(), Some("answer"));
+    }
+
+    #[test]
+    fn test_thinking_open_tag_split() {
+        let mut p = ThinkingParser::new();
+        let r1 = p.feed("<thi");
+        assert!(r1.thinking_content.is_none());
+        assert!(r1.regular_content.is_none());
+        let r2 = p.feed("nking>hello</thinking>done");
+        assert_eq!(r2.thinking_content.as_deref(), Some("hello"));
+        assert_eq!(r2.regular_content.as_deref(), Some("done"));
+    }
+
+    #[test]
+    fn test_no_match_after_buffer_full() {
+        let mut p = ThinkingParser::new();
+        let big = "x".repeat(300);
+        let r = p.feed(&big);
+        assert!(r.regular_content.is_some());
+    }
+
+    #[test]
+    fn test_finalize_unclosed_thinking() {
+        let mut p = ThinkingParser::new();
+        p.feed("<thinking>incomplete");
+        let f = p.finalize();
+        assert!(f.thinking_content.is_some());
+        assert!(f.is_last_thinking_chunk);
+    }
+}
