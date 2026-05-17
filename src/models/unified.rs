@@ -18,10 +18,21 @@ pub enum MessageContent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
-    Text { text: String },
-    Image { source: ImageSource },
-    ToolUse { id: String, name: String, input: serde_json::Value },
-    ToolResult { tool_use_id: String, content: String },
+    Text {
+        text: String,
+    },
+    Image {
+        source: ImageSource,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        input: serde_json::Value,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,19 +83,18 @@ impl UnifiedMessage {
             images: None,
         }
     }
-    
+
     pub fn extract_text(&self) -> String {
         match &self.content {
             MessageContent::Text(text) => text.clone(),
-            MessageContent::Blocks(blocks) => {
-                blocks.iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.clone()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
+            MessageContent::Blocks(blocks) => blocks
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
         }
     }
 }
@@ -98,7 +108,7 @@ mod tests {
         let msg = UnifiedMessage::new_text(MessageRole::User, "Hello".to_string());
         assert_eq!(msg.extract_text(), "Hello");
     }
-    
+
     #[test]
     fn test_message_role_serialization() {
         let role = MessageRole::User;

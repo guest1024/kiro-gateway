@@ -1,5 +1,7 @@
+use super::types::{
+    format_iso8601, AuthType, AwsSsoTokenResponse, Credentials, KiroDesktopTokenResponse,
+};
 use crate::error::{Error, Result};
-use super::types::{AuthType, Credentials, KiroDesktopTokenResponse, AwsSsoTokenResponse, format_iso8601};
 use reqwest::Client;
 use std::time::{Duration, SystemTime};
 
@@ -33,7 +35,10 @@ pub async fn refresh_kiro_desktop_token(
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let body = response.text().await.unwrap_or_default();
-        return Err(Error::Auth(format!("Token refresh failed: {} - {}", status, body)));
+        return Err(Error::Auth(format!(
+            "Token refresh failed: {} - {}",
+            status, body
+        )));
     }
 
     let token_response: KiroDesktopTokenResponse = response.json().await?;
@@ -46,9 +51,13 @@ pub async fn refresh_aws_sso_token(
     client: &Client,
     credentials: &Credentials,
 ) -> Result<(String, String)> {
-    let client_id = credentials.client_id.as_ref()
+    let client_id = credentials
+        .client_id
+        .as_ref()
         .ok_or_else(|| Error::Auth("Missing client_id for AWS SSO".to_string()))?;
-    let client_secret = credentials.client_secret.as_ref()
+    let client_secret = credentials
+        .client_secret
+        .as_ref()
         .ok_or_else(|| Error::Auth("Missing client_secret for AWS SSO".to_string()))?;
 
     let url = aws_sso_token_url(&credentials.region);
@@ -67,7 +76,10 @@ pub async fn refresh_aws_sso_token(
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let body = response.text().await.unwrap_or_default();
-        return Err(Error::Auth(format!("AWS SSO token refresh failed: {} - {}", status, body)));
+        return Err(Error::Auth(format!(
+            "AWS SSO token refresh failed: {} - {}",
+            status, body
+        )));
     }
 
     let token_response: AwsSsoTokenResponse = response.json().await?;
@@ -83,7 +95,8 @@ pub async fn refresh_token(
 ) -> Result<(String, String)> {
     match auth_type {
         AuthType::KiroDesktop => {
-            refresh_kiro_desktop_token(client, &credentials.refresh_token, &credentials.region).await
+            refresh_kiro_desktop_token(client, &credentials.refresh_token, &credentials.region)
+                .await
         }
         AuthType::AwsSsoOidc | AuthType::KiroCli => {
             refresh_aws_sso_token(client, credentials).await
@@ -98,6 +111,9 @@ mod tests {
     #[test]
     fn test_url_construction() {
         let url = kiro_desktop_refresh_url("us-east-1");
-        assert_eq!(url, "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken");
+        assert_eq!(
+            url,
+            "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken"
+        );
     }
 }

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -74,8 +74,14 @@ pub fn parse_iso8601(s: &str) -> Option<SystemTime> {
         return None;
     }
 
-    let date_parts: Vec<u32> = halves[0].split('-').filter_map(|p| p.parse().ok()).collect();
-    let time_parts: Vec<u32> = halves[1].split(':').filter_map(|p| p.parse().ok()).collect();
+    let date_parts: Vec<u32> = halves[0]
+        .split('-')
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    let time_parts: Vec<u32> = halves[1]
+        .split(':')
+        .filter_map(|p| p.parse().ok())
+        .collect();
 
     if date_parts.len() != 3 || time_parts.len() != 3 {
         return None;
@@ -93,7 +99,10 @@ pub fn parse_iso8601(s: &str) -> Option<SystemTime> {
 pub fn format_iso8601(t: SystemTime) -> String {
     let secs = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     let (year, month, day, hour, min, sec) = secs_to_ymd_hms(secs);
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z", year, month, day, hour, min, sec)
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",
+        year, month, day, hour, min, sec
+    )
 }
 
 fn days_from_ymd(year: u32, month: u32, day: u32) -> Option<u32> {
@@ -103,10 +112,10 @@ fn days_from_ymd(year: u32, month: u32, day: u32) -> Option<u32> {
     let y = year as i64;
     let m = month as i64;
     let d = day as i64;
-    let jdn = (1461 * (y + 4800 + (m - 14) / 12)) / 4
-        + (367 * (m - 2 - 12 * ((m - 14) / 12))) / 12
+    let jdn = (1461 * (y + 4800 + (m - 14) / 12)) / 4 + (367 * (m - 2 - 12 * ((m - 14) / 12))) / 12
         - (3 * ((y + 4900 + (m - 14) / 12) / 100)) / 4
-        + d - 32075;
+        + d
+        - 32075;
     let unix_epoch_jdn: i64 = 2440588;
     Some((jdn - unix_epoch_jdn) as u32)
 }
@@ -129,8 +138,18 @@ fn secs_to_ymd_hms(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
     }
 
     let month_days: [u64; 12] = [
-        31, if is_leap(y) { 29 } else { 28 }, 31, 30, 31, 30,
-        31, 31, 30, 31, 30, 31,
+        31,
+        if is_leap(y) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
     ];
     let mut m = 1u32;
     for (i, &md) in month_days.iter().enumerate() {
@@ -146,7 +165,7 @@ fn secs_to_ymd_hms(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
 }
 
 fn is_leap(y: u32) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+    (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400)
 }
 
 #[derive(Debug, Deserialize)]
@@ -213,7 +232,8 @@ mod tests {
 
     #[test]
     fn test_load_kiro_desktop_format() {
-        let json = r#"{"refreshToken":"rt","accessToken":"at","expiresAt":"2030-01-01T00:00:00.000Z"}"#;
+        let json =
+            r#"{"refreshToken":"rt","accessToken":"at","expiresAt":"2030-01-01T00:00:00.000Z"}"#;
         let creds: Credentials = serde_json::from_str(json).unwrap();
         assert_eq!(creds.refresh_token, "rt");
         assert_eq!(creds.access_token.as_deref(), Some("at"));
@@ -233,7 +253,13 @@ mod tests {
         assert!(creds.should_refresh(600), "no expiry → refresh");
 
         creds.set_expires_at_from_secs(3600);
-        assert!(!creds.should_refresh(60), "1h left, 60s threshold → no refresh");
-        assert!(creds.should_refresh(7200), "1h left, 2h threshold → refresh");
+        assert!(
+            !creds.should_refresh(60),
+            "1h left, 60s threshold → no refresh"
+        );
+        assert!(
+            creds.should_refresh(7200),
+            "1h left, 2h threshold → refresh"
+        );
     }
 }

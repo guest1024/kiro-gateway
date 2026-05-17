@@ -1,5 +1,8 @@
-use crate::streaming::parser::{ParsedEvent};
-use crate::models::openai::{ChatCompletionChunk, ChunkChoice, Delta, ToolCall as OpenAIToolCall, FunctionCall as OpenAIFunctionCall};
+use crate::models::openai::{
+    ChatCompletionChunk, ChunkChoice, Delta, FunctionCall as OpenAIFunctionCall,
+    ToolCall as OpenAIToolCall,
+};
+use crate::streaming::parser::ParsedEvent;
 use bytes::Bytes;
 
 pub fn make_content_chunk(content: String, request_id: &str, model: &str) -> Bytes {
@@ -50,7 +53,9 @@ pub fn convert_event_to_openai_sse(
     model: &str,
 ) -> Option<Bytes> {
     match event {
-        ParsedEvent::Content(content) => Some(make_content_chunk(content.clone(), request_id, model)),
+        ParsedEvent::Content(content) => {
+            Some(make_content_chunk(content.clone(), request_id, model))
+        }
         ParsedEvent::ToolCallComplete(tc) => {
             let openai_tc = OpenAIToolCall {
                 id: tc.id.clone(),
@@ -137,7 +142,6 @@ pub fn make_usage_chunk(
     cache_read: Option<u32>,
     cache_creation: Option<u32>,
 ) -> Bytes {
-    
     let chunk = ChatCompletionChunk {
         id: request_id.to_string(),
         object: "chat.completion.chunk".to_string(),

@@ -82,9 +82,7 @@ pub fn create_tool_use_input_delta_event(index: u32, partial_json: &str) -> Byte
 }
 
 #[allow(dead_code)]
-pub fn convert_event_to_anthropic_sse(
-    event: &ParsedEvent,
-) -> Option<Bytes> {
+pub fn convert_event_to_anthropic_sse(event: &ParsedEvent) -> Option<Bytes> {
     match event {
         ParsedEvent::Content(content) => {
             let payload = json!({

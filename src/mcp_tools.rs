@@ -80,7 +80,10 @@ pub async fn call_web_search(
 
     let random_22 = generate_random_id(22);
     let random_8 = generate_random_id(8);
-    let request_id = format!("web_search_tooluse_{}_{}_{}", random_22, timestamp, random_8);
+    let request_id = format!(
+        "web_search_tooluse_{}_{}_{}",
+        random_22, timestamp, random_8
+    );
     let tool_use_id = format!("srvtoolu_{}", Uuid::new_v4().simple());
 
     let mcp_request = McpRequest {
@@ -115,7 +118,10 @@ pub async fn call_web_search(
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let body = response.text().await.unwrap_or_default();
-        return Err(Error::KiroApi { status, message: format!("MCP API error: {}", body) });
+        return Err(Error::KiroApi {
+            status,
+            message: format!("MCP API error: {}", body),
+        });
     }
 
     let mcp_response: McpResponse = response
@@ -130,7 +136,8 @@ pub async fn call_web_search(
         });
     }
 
-    let result = mcp_response.result
+    let result = mcp_response
+        .result
         .ok_or_else(|| Error::Internal("MCP response missing result".to_string()))?;
 
     if result.is_error.unwrap_or(false) {
@@ -140,7 +147,8 @@ pub async fn call_web_search(
         });
     }
 
-    let text = result.content
+    let text = result
+        .content
         .into_iter()
         .find(|c| c.content_type == "text")
         .and_then(|c| c.text)

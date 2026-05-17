@@ -1,13 +1,18 @@
-use crate::models::{
-    openai::{ChatCompletionRequest, ChatMessage, MessageContent as OpenAIContent, ContentPart, Tool as OpenAITool, ToolCall as OpenAIToolCall},
-    kiro::*,
-    unified::{UnifiedMessage, MessageRole, MessageContent, Image},
-};
 use crate::converters::core::preprocess_messages;
-use crate::converters::tools::{sanitize_json_schema, validate_tool_name, process_long_descriptions};
-use crate::utils::thinking::build_thinking_injection;
-use crate::utils::stable_conversation_id_from_openai;
+use crate::converters::tools::{
+    process_long_descriptions, sanitize_json_schema, validate_tool_name,
+};
 use crate::error::{Error, Result};
+use crate::models::{
+    kiro::*,
+    openai::{
+        ChatCompletionRequest, ChatMessage, ContentPart, MessageContent as OpenAIContent,
+        Tool as OpenAITool, ToolCall as OpenAIToolCall,
+    },
+    unified::{Image, MessageContent, MessageRole, UnifiedMessage},
+};
+use crate::utils::stable_conversation_id_from_openai;
+use crate::utils::thinking::build_thinking_injection;
 use serde_json::Value;
 
 pub fn convert_openai_to_kiro(
@@ -91,7 +96,7 @@ fn build_kiro_tools_with_long_desc(
         .map(|((name, _, params), (_, desc))| {
             let schema = params
                 .as_ref()
-                .map(|p| sanitize_json_schema(p))
+                .map(sanitize_json_schema)
                 .unwrap_or(Value::Object(Default::default()));
             ToolSpecification {
                 tool_specification: ToolSpec {
@@ -107,7 +112,11 @@ fn build_kiro_tools_with_long_desc(
 }
 
 fn inject_thinking_into_last_user(messages: &mut [UnifiedMessage], budget: u32) {
-    if let Some(last_user) = messages.iter_mut().rev().find(|m| m.role == MessageRole::User) {
+    if let Some(last_user) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| m.role == MessageRole::User)
+    {
         let original = last_user.extract_text();
         let prefix = build_thinking_injection(budget);
         last_user.content = MessageContent::Text(format!("{}{}", prefix, original));
@@ -115,7 +124,9 @@ fn inject_thinking_into_last_user(messages: &mut [UnifiedMessage], budget: u32) 
 }
 
 fn is_fake_reasoning_enabled() -> bool {
-    let val = std::env::var("FAKE_REASONING").unwrap_or_default().to_lowercase();
+    let val = std::env::var("FAKE_REASONING")
+        .unwrap_or_default()
+        .to_lowercase();
     !matches!(val.as_str(), "" | "false" | "0" | "no" | "disabled" | "off")
 }
 
@@ -258,7 +269,10 @@ fn extract_images(msg: &ChatMessage) -> Option<Vec<Image>> {
 fn parse_data_url(url: &str) -> Option<Image> {
     let data_part = url.strip_prefix("data:")?;
     let (media_type, data) = data_part.split_once(";base64,")?;
-    let format = media_type.strip_prefix("image/").unwrap_or("jpeg").to_string();
+    let format = media_type
+        .strip_prefix("image/")
+        .unwrap_or("jpeg")
+        .to_string();
     Some(Image {
         format,
         data: data.to_string(),
@@ -340,7 +354,7 @@ fn convert_images_to_kiro(images: &Option<Vec<Image>>) -> Option<Vec<KiroImage>>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::openai::{FunctionDefinition, FunctionCall};
+    use crate::models::openai::{FunctionCall, FunctionDefinition};
 
     #[test]
     fn test_extract_system_prompt() {
@@ -352,7 +366,10 @@ mod tests {
             tool_calls: None,
             tool_call_id: None,
         }];
-        assert_eq!(extract_system_prompt(&messages), Some("You are helpful".to_string()));
+        assert_eq!(
+            extract_system_prompt(&messages),
+            Some("You are helpful".to_string())
+        );
     }
 
     #[test]

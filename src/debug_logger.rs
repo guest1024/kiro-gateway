@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::Mutex;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::Mutex;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +78,10 @@ impl DebugLogger {
         }
         if self.mode == DebugMode::All {
             let buf = self.buffer.lock().await;
-            let path = self.debug_dir.join(sanitize_id(&buf.request_id)).join("1_client_request.json");
+            let path = self
+                .debug_dir
+                .join(sanitize_id(&buf.request_id))
+                .join("1_client_request.json");
             drop(buf);
             let _ = write_pretty_json(&path, body).await;
         } else {
@@ -92,7 +95,10 @@ impl DebugLogger {
         }
         if self.mode == DebugMode::All {
             let buf = self.buffer.lock().await;
-            let path = self.debug_dir.join(sanitize_id(&buf.request_id)).join("2_kiro_request.json");
+            let path = self
+                .debug_dir
+                .join(sanitize_id(&buf.request_id))
+                .join("2_kiro_request.json");
             drop(buf);
             let _ = write_pretty_json(&path, body).await;
         } else {
@@ -106,11 +112,18 @@ impl DebugLogger {
         }
         if self.mode == DebugMode::All {
             let buf = self.buffer.lock().await;
-            let path = self.debug_dir.join(sanitize_id(&buf.request_id)).join("3_kiro_response.bin");
+            let path = self
+                .debug_dir
+                .join(sanitize_id(&buf.request_id))
+                .join("3_kiro_response.bin");
             drop(buf);
             let _ = append_bytes(&path, chunk).await;
         } else {
-            self.buffer.lock().await.raw_response.extend_from_slice(chunk);
+            self.buffer
+                .lock()
+                .await
+                .raw_response
+                .extend_from_slice(chunk);
         }
     }
 
@@ -123,7 +136,9 @@ impl DebugLogger {
         }
 
         let buf = self.buffer.lock().await;
-        let dir = self.debug_dir.join(format!("error_{}", sanitize_id(&buf.request_id)));
+        let dir = self
+            .debug_dir
+            .join(format!("error_{}", sanitize_id(&buf.request_id)));
         drop(buf);
 
         if let Err(e) = tokio::fs::create_dir_all(&dir).await {
@@ -155,7 +170,13 @@ impl DebugLogger {
 #[allow(dead_code)]
 fn sanitize_id(id: &str) -> String {
     id.chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 

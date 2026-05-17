@@ -1,24 +1,13 @@
 #![allow(dead_code)]
-use axum::{
-    body::Body,
-    extract::Request,
-    middleware::Next,
-    response::Response,
-};
+use crate::debug_logger::DebugLogger;
+use axum::{body::Body, extract::Request, middleware::Next, response::Response};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use std::sync::Arc;
-use crate::debug_logger::DebugLogger;
 
-const LOGGED_ENDPOINTS: &[&str] = &[
-    "/v1/chat/completions",
-    "/v1/messages",
-];
+const LOGGED_ENDPOINTS: &[&str] = &["/v1/chat/completions", "/v1/messages"];
 
-pub async fn debug_logging_middleware(
-    request: Request,
-    next: Next,
-) -> Response {
+pub async fn debug_logging_middleware(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 

@@ -1,33 +1,27 @@
+use crate::{
+    converters::convert_anthropic_to_kiro,
+    error::{Error, Result},
+    models::anthropic::{ContentBlock, MessagesRequest, MessagesResponse, Usage},
+    streaming::{
+        create_content_block_start_event, create_content_block_stop_event,
+        create_message_delta_event_with_cache, create_message_start_event,
+        create_message_stop_event, create_text_delta_event, create_thinking_block_start_event,
+        create_thinking_delta_event, create_tool_use_block_start_event,
+        create_tool_use_input_delta_event, deduplicate_tool_calls, AwsEventStreamParser,
+        ParsedEvent,
+    },
+    utils::thinking::ThinkingParser,
+    AppState,
+};
 use axum::{
     extract::State,
-    response::{IntoResponse, Response, sse::Event},
+    response::{sse::Event, IntoResponse, Response},
     Json,
 };
 use futures::stream::{self, StreamExt};
-use std::convert::Infallible;
-use crate::{
-    models::anthropic::{MessagesRequest, MessagesResponse, ContentBlock, Usage},
-    converters::convert_anthropic_to_kiro,
-    streaming::{
-        AwsEventStreamParser, ParsedEvent,
-        create_message_start_event,
-        create_content_block_start_event,
-        create_content_block_stop_event,
-        create_message_stop_event,
-        create_message_delta_event_with_cache,
-        create_tool_use_block_start_event,
-        create_tool_use_input_delta_event,
-        create_thinking_block_start_event,
-        create_thinking_delta_event,
-        create_text_delta_event,
-        deduplicate_tool_calls,
-    },
-    utils::thinking::ThinkingParser,
-    error::{Error, Result},
-    AppState,
-};
-use uuid::Uuid;
 use serde_json::json;
+use std::convert::Infallible;
+use uuid::Uuid;
 
 pub async fn messages(
     State(state): State<AppState>,
@@ -87,7 +81,7 @@ async fn handle_non_streaming(
     let mut cache_read: Option<u32> = None;
     let mut cache_creation: Option<u32> = None;
 
-    for ev in events.into_iter().chain(final_events.into_iter()) {
+    for ev in events.into_iter().chain(final_events) {
         match ev {
             ParsedEvent::Content(text) => {
                 use crate::utils::thinking::ThinkingParser;
@@ -97,10 +91,19 @@ async fn handle_non_streaming(
                 let handling = crate::utils::thinking::get_fake_reasoning_handling();
                 for p in [parsed, final_parsed] {
                     let (reasoning_out, content_prepend) =
-                        crate::utils::thinking::apply_reasoning_handling(p.thinking_content, handling);
-                    if let Some(r) = reasoning_out { thinking_content.push_str(&r); }
-                    if let Some(pre) = content_prepend { full_content.push_str(&pre); }
-                    if let Some(c) = p.regular_content { full_content.push_str(&c); }
+                        crate::utils::thinking::apply_reasoning_handling(
+                            p.thinking_content,
+                            handling,
+                        );
+                    if let Some(r) = reasoning_out {
+                        thinking_content.push_str(&r);
+                    }
+                    if let Some(pre) = content_prepend {
+                        full_content.push_str(&pre);
+                    }
+                    if let Some(c) = p.regular_content {
+                        full_content.push_str(&c);
+                    }
                 }
             }
             ParsedEvent::ToolCallComplete(tc) => {
@@ -125,17 +128,23 @@ async fn handle_non_streaming(
                         .conversation_state
                         .history
                         .iter()
-                        .filter_map(|h| match h {
-                            crate::models::kiro::HistoryMessage::UserInput { user_input_message } =>
-                                Some(("user", user_input_message.content.as_str())),
-                            crate::models::kiro::HistoryMessage::AssistantResponse { assistant_response_message } =>
-                                Some(("assistant", assistant_response_message.content.as_str())),
+                        .map(|h| match h {
+                            crate::models::kiro::HistoryMessage::UserInput {
+                                user_input_message,
+                            } => ("user", user_input_message.content.as_str()),
+                            crate::models::kiro::HistoryMessage::AssistantResponse {
+                                assistant_response_message,
+                            } => ("assistant", assistant_response_message.content.as_str()),
                         })
                         .collect();
                     input_tokens_upstream = crate::tokenizer::count_messages_tokens(&msg_pairs);
                 }
-                if let Some(v) = u.cache_read_input_tokens { cache_read = Some(v as u32); }
-                if let Some(v) = u.cache_creation_input_tokens { cache_creation = Some(v as u32); }
+                if let Some(v) = u.cache_read_input_tokens {
+                    cache_read = Some(v as u32);
+                }
+                if let Some(v) = u.cache_creation_input_tokens {
+                    cache_creation = Some(v as u32);
+                }
             }
             ParsedEvent::ContextUsage(_) => {}
         }
@@ -170,7 +179,10 @@ async fn handle_non_streaming(
         }
     }
     if !full_content.is_empty() {
-        content_blocks.push(ContentBlock::Text { text: full_content, cache_control: None });
+        content_blocks.push(ContentBlock::Text {
+            text: full_content,
+            cache_control: None,
+        });
     }
     for tc in &tool_calls {
         let input: serde_json::Value =
@@ -237,15 +249,17 @@ async fn handle_streaming(
     let request_id_clone = request_id.clone();
     let model_clone = display_model.clone();
 
-    let header = stream::iter(vec![
-        Ok::<_, Infallible>(create_message_start_event(&request_id_clone, &model_clone)),
-    ]);
+    let header = stream::iter(vec![Ok::<_, Infallible>(create_message_start_event(
+        &request_id_clone,
+        &model_clone,
+    ))]);
 
     let parser = std::sync::Arc::new(tokio::sync::Mutex::new(AwsEventStreamParser::new()));
     let thinking_parser = std::sync::Arc::new(tokio::sync::Mutex::new(ThinkingParser::new()));
     let next_index = std::sync::Arc::new(tokio::sync::Mutex::new(1u32));
-    let usage_capture: std::sync::Arc<tokio::sync::Mutex<Option<crate::streaming::parser::UsageInfo>>> =
-        std::sync::Arc::new(tokio::sync::Mutex::new(None));
+    let usage_capture: std::sync::Arc<
+        tokio::sync::Mutex<Option<crate::streaming::parser::UsageInfo>>,
+    > = std::sync::Arc::new(tokio::sync::Mutex::new(None));
     let parser_clone = parser.clone();
     let thinking_clone = thinking_parser.clone();
     let next_index_clone = next_index.clone();
@@ -264,7 +278,7 @@ async fn handle_streaming(
         match first {
             Ok(Some(Ok(chunk))) => yield Ok::<bytes::Bytes, std::io::Error>(chunk),
             Ok(Some(Err(e))) => {
-                yield Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()));
+                yield Err(std::io::Error::other(e.to_string()));
                 return;
             }
             Ok(None) => return,
@@ -282,7 +296,7 @@ async fn handle_streaming(
             match item {
                 Ok(c) => yield Ok(c),
                 Err(e) => {
-                    yield Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()));
+                    yield Err(std::io::Error::other(e.to_string()));
                     return;
                 }
             }
@@ -309,7 +323,8 @@ async fn handle_streaming(
                                 let parsed = tp.feed(&text);
                                 drop(tp);
 
-                                let handling = crate::utils::thinking::get_fake_reasoning_handling();
+                                let handling =
+                                    crate::utils::thinking::get_fake_reasoning_handling();
                                 let (reasoning_out, content_prepend) =
                                     crate::utils::thinking::apply_reasoning_handling(
                                         parsed.thinking_content,
@@ -333,12 +348,13 @@ async fn handle_streaming(
                                     *idx = 1;
                                 }
 
-                                let combined_content = match (content_prepend, parsed.regular_content) {
-                                    (Some(pre), Some(reg)) => Some(format!("{}{}", pre, reg)),
-                                    (Some(pre), None) => Some(pre),
-                                    (None, Some(reg)) => Some(reg),
-                                    (None, None) => None,
-                                };
+                                let combined_content =
+                                    match (content_prepend, parsed.regular_content) {
+                                        (Some(pre), Some(reg)) => Some(format!("{}{}", pre, reg)),
+                                        (Some(pre), None) => Some(pre),
+                                        (None, Some(reg)) => Some(reg),
+                                        (None, None) => None,
+                                    };
 
                                 if let Some(content) = combined_content {
                                     if !content.is_empty() {
@@ -371,10 +387,13 @@ async fn handle_streaming(
                                 *idx += 1;
                                 drop(idx);
                                 output.push(Ok(create_tool_use_block_start_event(
-                                    i, &tc.id, &tc.function.name,
+                                    i,
+                                    &tc.id,
+                                    &tc.function.name,
                                 )));
                                 output.push(Ok(create_tool_use_input_delta_event(
-                                    i, &tc.function.arguments,
+                                    i,
+                                    &tc.function.arguments,
                                 )));
                                 output.push(Ok(create_content_block_stop_event(i)));
                             }
@@ -533,7 +552,7 @@ pub async fn count_tokens(
     }
 
     for msg in &request.messages {
-        use crate::models::anthropic::{MessageContent, ContentBlock};
+        use crate::models::anthropic::{ContentBlock, MessageContent};
         let text = match &msg.content {
             MessageContent::Text(t) => t.clone(),
             MessageContent::Blocks(blocks) => blocks
@@ -548,10 +567,7 @@ pub async fn count_tokens(
         msg_pairs.push((&msg.role, text));
     }
 
-    let pairs_ref: Vec<(&str, &str)> = msg_pairs
-        .iter()
-        .map(|(r, c)| (*r, c.as_str()))
-        .collect();
+    let pairs_ref: Vec<(&str, &str)> = msg_pairs.iter().map(|(r, c)| (*r, c.as_str())).collect();
 
     let input_tokens = crate::tokenizer::count_messages_tokens(&pairs_ref);
 
@@ -569,7 +585,7 @@ fn inject_truncation_recovery_anthropic(
     mut request: MessagesRequest,
     state: &AppState,
 ) -> MessagesRequest {
-    use crate::models::anthropic::{MessageContent, ContentBlock};
+    use crate::models::anthropic::{ContentBlock, MessageContent};
 
     if !crate::utils::truncation::is_enabled() {
         return request;
@@ -584,7 +600,12 @@ fn inject_truncation_recovery_anthropic(
             _ => continue,
         };
         for block in blocks.iter_mut() {
-            if let ContentBlock::ToolResult { tool_use_id, content, .. } = block {
+            if let ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } = block
+            {
                 if let Some(trunc) = state.truncation_cache.take_tool_truncation(tool_use_id) {
                     let recovery_msg = crate::utils::truncation::generate_truncation_tool_result(
                         &trunc.tool_name,

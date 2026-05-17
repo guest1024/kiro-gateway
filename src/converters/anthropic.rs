@@ -1,19 +1,28 @@
-use crate::models::{
-    anthropic::{MessagesRequest, Message, MessageContent as AnthropicContent, ContentBlock, Tool as AnthropicTool, SystemPrompt},
-    kiro::*,
-    unified::{UnifiedMessage, MessageRole, MessageContent, Image, ToolResult},
-};
 use crate::converters::core::preprocess_messages;
-use crate::converters::tools::{sanitize_json_schema, validate_tool_name, process_long_descriptions};
-use crate::utils::thinking::build_thinking_injection;
-use crate::utils::stable_conversation_id_from_anthropic;
+use crate::converters::tools::{
+    process_long_descriptions, sanitize_json_schema, validate_tool_name,
+};
 use crate::error::{Error, Result};
+use crate::models::{
+    anthropic::{
+        ContentBlock, Message, MessageContent as AnthropicContent, MessagesRequest, SystemPrompt,
+        Tool as AnthropicTool,
+    },
+    kiro::*,
+    unified::{Image, MessageContent, MessageRole, ToolResult, UnifiedMessage},
+};
+use crate::utils::stable_conversation_id_from_anthropic;
+use crate::utils::thinking::build_thinking_injection;
 
 fn extract_system_text(system: &Option<SystemPrompt>) -> Option<String> {
     match system {
         None => None,
         Some(SystemPrompt::Text(s)) => {
-            if s.is_empty() { None } else { Some(s.clone()) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.clone())
+            }
         }
         Some(SystemPrompt::Blocks(blocks)) => {
             let text: String = blocks
@@ -22,7 +31,11 @@ fn extract_system_text(system: &Option<SystemPrompt>) -> Option<String> {
                 .map(|b| b.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n\n");
-            if text.is_empty() { None } else { Some(text) }
+            if text.is_empty() {
+                None
+            } else {
+                Some(text)
+            }
         }
     }
 }
@@ -51,10 +64,8 @@ pub fn convert_anthropic_to_kiro(
         inject_thinking_into_last_user(&mut processed, fake_reasoning_max_tokens());
     }
 
-    let conversation_id = stable_conversation_id_from_anthropic(
-        system_as_str(&request.system),
-        &request.messages,
-    );
+    let conversation_id =
+        stable_conversation_id_from_anthropic(system_as_str(&request.system), &request.messages);
     let model_id = request.model.clone();
 
     let (mut current_message, history) = split_messages_for_kiro(processed, &model_id)?;
@@ -112,7 +123,12 @@ fn collect_tool_results_from_last_user_msg(messages: &[Message]) -> Vec<ToolResu
     };
     let mut results = Vec::new();
     for block in blocks {
-        if let ContentBlock::ToolResult { tool_use_id, content, is_error } = block {
+        if let ContentBlock::ToolResult {
+            tool_use_id,
+            content,
+            is_error,
+        } = block
+        {
             results.push(ToolResult {
                 tool_call_id: tool_use_id.clone(),
                 content: content.clone(),
@@ -124,7 +140,11 @@ fn collect_tool_results_from_last_user_msg(messages: &[Message]) -> Vec<ToolResu
 }
 
 fn inject_thinking_into_last_user(messages: &mut [UnifiedMessage], budget: u32) {
-    if let Some(last_user) = messages.iter_mut().rev().find(|m| m.role == MessageRole::User) {
+    if let Some(last_user) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| m.role == MessageRole::User)
+    {
         let original = last_user.extract_text();
         let prefix = build_thinking_injection(budget);
         last_user.content = MessageContent::Text(format!("{}{}", prefix, original));
@@ -132,7 +152,9 @@ fn inject_thinking_into_last_user(messages: &mut [UnifiedMessage], budget: u32) 
 }
 
 fn is_fake_reasoning_enabled() -> bool {
-    let val = std::env::var("FAKE_REASONING").unwrap_or_default().to_lowercase();
+    let val = std::env::var("FAKE_REASONING")
+        .unwrap_or_default()
+        .to_lowercase();
     !matches!(val.as_str(), "" | "false" | "0" | "no" | "disabled" | "off")
 }
 
@@ -148,9 +170,17 @@ fn convert_tool_results_to_kiro(results: &[ToolResult]) -> Vec<ToolResultMessage
         .iter()
         .map(|r| ToolResultMessage {
             content: vec![ToolResultContent {
-                text: if r.content.is_empty() { "(empty result)".into() } else { r.content.clone() },
+                text: if r.content.is_empty() {
+                    "(empty result)".into()
+                } else {
+                    r.content.clone()
+                },
             }],
-            status: if r.is_error { "error".into() } else { "success".into() },
+            status: if r.is_error {
+                "error".into()
+            } else {
+                "success".into()
+            },
             tool_use_id: r.tool_call_id.clone(),
         })
         .collect()
@@ -242,11 +272,15 @@ fn extract_from_content(
                     ContentBlock::Text { text, .. } => texts.push(text.clone()),
                     ContentBlock::Image { source, .. } => {
                         if source.source_type == "base64" {
-                            let format = source.media_type
+                            let format = source
+                                .media_type
                                 .strip_prefix("image/")
                                 .unwrap_or("jpeg")
                                 .to_string();
-                            images.push(Image { format, data: source.data.clone() });
+                            images.push(Image {
+                                format,
+                                data: source.data.clone(),
+                            });
                         }
                     }
                     ContentBlock::ToolUse { id, name, input } => {
@@ -256,19 +290,25 @@ fn extract_from_content(
                             name, args, id
                         ));
                     }
-                    ContentBlock::ToolResult { tool_use_id, content, .. } => {
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        ..
+                    } => {
                         if skip_tool_results {
                             continue;
                         }
-                        tool_summaries.push(format!(
-                            "[Tool result for {}]: {}",
-                            tool_use_id, content
-                        ));
+                        tool_summaries
+                            .push(format!("[Tool result for {}]: {}", tool_use_id, content));
                     }
                 }
             }
 
-            let imgs = if images.is_empty() { None } else { Some(images) };
+            let imgs = if images.is_empty() {
+                None
+            } else {
+                Some(images)
+            };
             (texts.join("\n"), imgs, tool_summaries.join("\n"))
         }
     }
@@ -341,7 +381,9 @@ fn convert_images_to_kiro(images: &Option<Vec<Image>>) -> Option<Vec<KiroImage>>
         imgs.iter()
             .map(|img| KiroImage {
                 format: img.format.clone(),
-                source: ImageSourceBytes { bytes: img.data.clone() },
+                source: ImageSourceBytes {
+                    bytes: img.data.clone(),
+                },
             })
             .collect()
     })

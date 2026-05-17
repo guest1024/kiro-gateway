@@ -1,10 +1,4 @@
-
-const OPEN_TAGS: &[&str] = &[
-    "<thinking>",
-    "<think>",
-    "<reasoning>",
-    "<reflection>",
-];
+const OPEN_TAGS: &[&str] = &["<thinking>", "<think>", "<reasoning>", "<reflection>"];
 
 const CLOSE_TAGS: &[(&str, &str)] = &[
     ("<thinking>", "</thinking>"),
@@ -81,7 +75,11 @@ impl ThinkingParser {
                 let leftover = std::mem::take(&mut self.buffer);
                 self.state = ParserState::Streaming;
                 ThinkingParseResult {
-                    thinking_content: if leftover.is_empty() { None } else { Some(leftover) },
+                    thinking_content: if leftover.is_empty() {
+                        None
+                    } else {
+                        Some(leftover)
+                    },
                     is_last_thinking_chunk: true,
                     ..Default::default()
                 }
@@ -149,8 +147,16 @@ impl ThinkingParser {
             }
 
             return ThinkingParseResult {
-                thinking_content: if thinking_part.is_empty() { None } else { Some(thinking_part) },
-                regular_content: if after_close.is_empty() { None } else { Some(after_close) },
+                thinking_content: if thinking_part.is_empty() {
+                    None
+                } else {
+                    Some(thinking_part)
+                },
+                regular_content: if after_close.is_empty() {
+                    None
+                } else {
+                    Some(after_close)
+                },
                 is_first_thinking_chunk: is_first,
                 is_last_thinking_chunk: true,
             };
@@ -220,6 +226,35 @@ pub fn build_thinking_injection(budget_tokens: u32) -> String {
     )
 }
 
+#[allow(dead_code)]
+pub fn get_fake_reasoning_handling() -> &'static str {
+    match std::env::var("FAKE_REASONING_HANDLING").as_deref() {
+        Ok("remove") => "remove",
+        Ok("pass") => "pass",
+        Ok("strip_tags") => "strip_tags",
+        _ => "as_reasoning_content",
+    }
+}
+
+#[allow(dead_code)]
+pub fn apply_reasoning_handling(
+    thinking: Option<String>,
+    handling: &str,
+) -> (Option<String>, Option<String>) {
+    let Some(content) = thinking else {
+        return (None, None);
+    };
+    if content.is_empty() {
+        return (None, None);
+    }
+    match handling {
+        "remove" => (None, None),
+        "pass" => (None, Some(format!("<thinking>{}</thinking>", content))),
+        "strip_tags" => (None, Some(content)),
+        _ => (Some(content), None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,34 +321,5 @@ mod tests {
         let f = p.finalize();
         assert!(f.thinking_content.is_some());
         assert!(f.is_last_thinking_chunk);
-    }
-}
-
-#[allow(dead_code)]
-pub fn get_fake_reasoning_handling() -> &'static str {
-    match std::env::var("FAKE_REASONING_HANDLING").as_deref() {
-        Ok("remove") => "remove",
-        Ok("pass") => "pass",
-        Ok("strip_tags") => "strip_tags",
-        _ => "as_reasoning_content",
-    }
-}
-
-#[allow(dead_code)]
-pub fn apply_reasoning_handling(
-    thinking: Option<String>,
-    handling: &str,
-) -> (Option<String>, Option<String>) {
-    let Some(content) = thinking else {
-        return (None, None);
-    };
-    if content.is_empty() {
-        return (None, None);
-    }
-    match handling {
-        "remove" => (None, None),
-        "pass" => (None, Some(format!("<thinking>{}</thinking>", content))),
-        "strip_tags" => (None, Some(content)),
-        _ => (Some(content), None),
     }
 }

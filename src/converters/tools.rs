@@ -79,9 +79,7 @@ pub struct ProcessedTools {
     pub extra_system_prompt: Option<String>,
 }
 
-pub fn process_long_descriptions(
-    tool_names_and_descs: Vec<(String, String)>,
-) -> ProcessedTools {
+pub fn process_long_descriptions(tool_names_and_descs: Vec<(String, String)>) -> ProcessedTools {
     let limit = std::env::var("TOOL_DESCRIPTION_MAX_LENGTH")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -108,7 +106,10 @@ pub fn process_long_descriptions(
                 "Tool description too long, moving to system prompt"
             );
             doc_parts.push(format!("## Tool: {}\n\n{}", name, description));
-            let reference = format!("[Full documentation in system prompt under '## Tool: {}']", name);
+            let reference = format!(
+                "[Full documentation in system prompt under '## Tool: {}']",
+                name
+            );
             processed.push((name, reference));
         }
     }
@@ -135,7 +136,8 @@ mod tests {
 
     #[test]
     fn test_sanitize_removes_empty_required() {
-        let input = json!({"type": "object", "required": [], "properties": {"x": {"type": "string"}}});
+        let input =
+            json!({"type": "object", "required": [], "properties": {"x": {"type": "string"}}});
         let result = sanitize_json_schema(&input);
         assert!(result.get("required").is_none());
     }
@@ -192,7 +194,9 @@ mod tests {
         let long_desc = "x".repeat(10001);
         let tools = vec![("my_tool".to_string(), long_desc.clone())];
         let result = process_long_descriptions(tools);
-        assert!(result.descriptions[0].1.contains("Full documentation in system prompt"));
+        assert!(result.descriptions[0]
+            .1
+            .contains("Full documentation in system prompt"));
         assert!(result.extra_system_prompt.is_some());
         let extra = result.extra_system_prompt.unwrap();
         assert!(extra.contains("## Tool: my_tool"));

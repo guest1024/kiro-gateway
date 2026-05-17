@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_imports)]
-use crate::auth::types::{Credentials, parse_iso8601};
+use crate::auth::types::{parse_iso8601, Credentials};
 use crate::error::{Error, Result};
 use std::path::Path;
 
@@ -130,11 +130,7 @@ pub fn load_from_sqlite(db_path: &Path, region: &str) -> Result<SqliteCredential
     })
 }
 
-pub fn save_to_sqlite(
-    db_path: &Path,
-    token_key: &str,
-    credentials: &Credentials,
-) -> Result<()> {
+pub fn save_to_sqlite(db_path: &Path, token_key: &str, credentials: &Credentials) -> Result<()> {
     let conn = rusqlite::Connection::open(db_path)
         .map_err(|e| Error::Internal(format!("Failed to open SQLite for write: {}", e)))?;
 
@@ -164,7 +160,8 @@ pub fn save_to_sqlite(
     conn.execute(
         "INSERT OR REPLACE INTO auth_kv (key, value) VALUES (?1, ?2)",
         rusqlite::params![token_key, json],
-    ).map_err(|e| Error::Internal(format!("Failed to write to SQLite: {}", e)))?;
+    )
+    .map_err(|e| Error::Internal(format!("Failed to write to SQLite: {}", e)))?;
 
     tracing::debug!(key = token_key, "Saved credentials to SQLite");
     Ok(())
@@ -184,10 +181,13 @@ mod tests {
     fn create_test_db() -> NamedTempFile {
         let tmp = NamedTempFile::new().unwrap();
         let conn = rusqlite::Connection::open(tmp.path()).unwrap();
-        conn.execute_batch("
+        conn.execute_batch(
+            "
             CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT);
-        ").unwrap();
+        ",
+        )
+        .unwrap();
         tmp
     }
 
@@ -211,7 +211,8 @@ mod tests {
         conn.execute(
             "INSERT INTO auth_kv (key, value) VALUES (?1, ?2)",
             rusqlite::params!["kirocli:social:token", token_data.to_string()],
-        ).unwrap();
+        )
+        .unwrap();
 
         let result = load_from_sqlite(tmp.path(), "us-east-1").unwrap();
         assert_eq!(result.credentials.refresh_token, "rt_test");
@@ -232,11 +233,13 @@ mod tests {
         conn.execute(
             "INSERT INTO auth_kv (key, value) VALUES (?1, ?2)",
             rusqlite::params!["kirocli:odic:token", token_data.to_string()],
-        ).unwrap();
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO auth_kv (key, value) VALUES (?1, ?2)",
             rusqlite::params!["kirocli:odic:device-registration", reg_data.to_string()],
-        ).unwrap();
+        )
+        .unwrap();
 
         let result = load_from_sqlite(tmp.path(), "us-east-1").unwrap();
         assert_eq!(result.credentials.client_id.as_deref(), Some("cid_test"));
@@ -251,7 +254,10 @@ mod tests {
         assert!(normalized.contains("+00:00"));
         assert!(!normalized.contains('Z'));
         let digits_after_dot = normalized.split('.').nth(1).unwrap_or("");
-        let digit_count = digits_after_dot.chars().take_while(|c| c.is_ascii_digit()).count();
+        let digit_count = digits_after_dot
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
         assert!(digit_count <= 6, "should truncate to 6 decimal places");
     }
 }

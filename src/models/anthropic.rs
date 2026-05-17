@@ -49,8 +49,16 @@ pub enum ContentBlock {
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_control: Option<CacheControl>,
     },
-    ToolUse { id: String, name: String, input: serde_json::Value },
-    ToolResult { tool_use_id: String, content: String, is_error: Option<bool> },
+    ToolUse {
+        id: String,
+        name: String,
+        input: serde_json::Value,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        is_error: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,12 +144,12 @@ mod tests {
             ],
             "max_tokens": 1024
         }"#;
-        
+
         let req: MessagesRequest = serde_json::from_str(json).unwrap();
         assert_eq!(req.model, "claude-sonnet-4.5");
         assert_eq!(req.max_tokens, 1024);
     }
-    
+
     #[test]
     fn test_message_content_text() {
         let content = MessageContent::Text("Hello".to_string());

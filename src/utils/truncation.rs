@@ -27,13 +27,11 @@ pub fn generate_truncation_tool_result(
         "Tool call truncated by upstream Kiro API"
     );
 
-    format!(
-        "[API Limitation] Your tool call was truncated by the upstream API due to output size limits.\n\n\
+    "[API Limitation] Your tool call was truncated by the upstream API due to output size limits.\n\n\
         If the tool result below shows an error or unexpected behavior, this is likely a CONSEQUENCE \
         of the truncation, not the root cause. The tool call itself was cut off before it could be \
         fully transmitted.\n\n\
-        Repeating the exact same operation will be truncated again. Consider adapting your approach."
-    )
+        Repeating the exact same operation will be truncated again. Consider adapting your approach.".to_string()
 }
 
 pub fn generate_truncation_user_message() -> &'static str {
@@ -76,7 +74,10 @@ pub fn diagnose_json_truncation(json_str: &str) -> Option<TruncationInfo> {
     if open_braces != close_braces {
         return Some(TruncationInfo {
             is_truncated: true,
-            reason: format!("unbalanced braces ({} open, {} close)", open_braces, close_braces),
+            reason: format!(
+                "unbalanced braces ({} open, {} close)",
+                open_braces, close_braces
+            ),
             size_bytes,
         });
     }
@@ -84,7 +85,10 @@ pub fn diagnose_json_truncation(json_str: &str) -> Option<TruncationInfo> {
     if open_brackets != close_brackets {
         return Some(TruncationInfo {
             is_truncated: true,
-            reason: format!("unbalanced brackets ({} open, {} close)", open_brackets, close_brackets),
+            reason: format!(
+                "unbalanced brackets ({} open, {} close)",
+                open_brackets, close_brackets
+            ),
             size_bytes,
         });
     }
@@ -127,7 +131,8 @@ mod tests {
 
     #[test]
     fn test_truncation_tool_result_message() {
-        let msg = generate_truncation_tool_result("Write", "call_123", 5000, "missing 2 closing braces");
+        let msg =
+            generate_truncation_tool_result("Write", "call_123", 5000, "missing 2 closing braces");
         assert!(msg.contains("API Limitation"));
         assert!(msg.contains("truncated"));
         assert!(msg.contains("adapt"));

@@ -1,24 +1,25 @@
+use crate::{
+    converters::convert_openai_to_kiro,
+    error::{Error, Result},
+    models::openai::{
+        ChatCompletionRequest, ChatCompletionResponse, ChatMessage, Choice, MessageContent, Usage,
+    },
+    streaming::openai::{make_content_chunk, make_reasoning_chunk, make_usage_chunk},
+    streaming::{
+        convert_event_to_openai_sse, create_done_event, create_finish_chunk, create_initial_chunk,
+        deduplicate_tool_calls, AwsEventStreamParser, ParsedEvent,
+    },
+    utils::thinking::ThinkingParser,
+    AppState,
+};
 use axum::{
     extract::State,
-    response::{IntoResponse, Response, sse::Event},
+    response::{sse::Event, IntoResponse, Response},
     Json,
 };
 use futures::stream::{self, StreamExt};
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
-use crate::{
-    models::openai::{ChatCompletionRequest, ChatCompletionResponse, Choice, Usage, ChatMessage, MessageContent},
-    converters::convert_openai_to_kiro,
-    streaming::{
-        AwsEventStreamParser, ParsedEvent,
-        convert_event_to_openai_sse, create_done_event, create_initial_chunk, create_finish_chunk,
-        deduplicate_tool_calls,
-    },
-    streaming::openai::{make_content_chunk, make_reasoning_chunk, make_usage_chunk},
-    utils::thinking::ThinkingParser,
-    error::{Error, Result},
-    AppState,
-};
 use uuid::Uuid;
 
 #[derive(Serialize, Deserialize)]
@@ -115,7 +116,7 @@ async fn handle_non_streaming(
     let mut cache_read: Option<u32> = None;
     let mut cache_creation: Option<u32> = None;
 
-    for ev in events.into_iter().chain(final_events.into_iter()) {
+    for ev in events.into_iter().chain(final_events) {
         match ev {
             ParsedEvent::Content(text) => {
                 let mut tp = ThinkingParser::new();
@@ -126,7 +127,10 @@ async fn handle_non_streaming(
 
                 for p in [parsed, final_parsed] {
                     let (reasoning_out, content_prepend) =
-                        crate::utils::thinking::apply_reasoning_handling(p.thinking_content, handling);
+                        crate::utils::thinking::apply_reasoning_handling(
+                            p.thinking_content,
+                            handling,
+                        );
                     if let Some(r) = reasoning_out {
                         if !r.is_empty() {
                             reasoning_content.push_str(&r);
@@ -162,17 +166,23 @@ async fn handle_non_streaming(
                         .conversation_state
                         .history
                         .iter()
-                        .filter_map(|h| match h {
-                            crate::models::kiro::HistoryMessage::UserInput { user_input_message } =>
-                                Some(("user", user_input_message.content.as_str())),
-                            crate::models::kiro::HistoryMessage::AssistantResponse { assistant_response_message } =>
-                                Some(("assistant", assistant_response_message.content.as_str())),
+                        .map(|h| match h {
+                            crate::models::kiro::HistoryMessage::UserInput {
+                                user_input_message,
+                            } => ("user", user_input_message.content.as_str()),
+                            crate::models::kiro::HistoryMessage::AssistantResponse {
+                                assistant_response_message,
+                            } => ("assistant", assistant_response_message.content.as_str()),
                         })
                         .collect();
                     input_tokens = crate::tokenizer::count_messages_tokens(&msg_pairs);
                 }
-                if let Some(v) = u.cache_read_input_tokens { cache_read = Some(v as u32); }
-                if let Some(v) = u.cache_creation_input_tokens { cache_creation = Some(v as u32); }
+                if let Some(v) = u.cache_read_input_tokens {
+                    cache_read = Some(v as u32);
+                }
+                if let Some(v) = u.cache_creation_input_tokens {
+                    cache_creation = Some(v as u32);
+                }
             }
             ParsedEvent::ContextUsage(_) => {}
         }
@@ -217,7 +227,11 @@ async fn handle_non_streaming(
             message: ChatMessage {
                 role: "assistant".to_string(),
                 content: content_field,
-                reasoning_content: if reasoning_content.is_empty() { None } else { Some(reasoning_content) },
+                reasoning_content: if reasoning_content.is_empty() {
+                    None
+                } else {
+                    Some(reasoning_content)
+                },
                 name: None,
                 tool_calls: openai_tool_calls,
                 tool_call_id: None,
@@ -245,7 +259,11 @@ async fn handle_streaming(
     request_id: String,
     display_model: String,
 ) -> Result<Response> {
-    let include_usage = request.stream_options.as_ref().map(|o| o.include_usage).unwrap_or(false);
+    let include_usage = request
+        .stream_options
+        .as_ref()
+        .map(|o| o.include_usage)
+        .unwrap_or(false);
     let request = inject_truncation_recovery_openai(request, &state);
 
     state.debug_logger.prepare_request(&request_id).await;
@@ -273,8 +291,9 @@ async fn handle_streaming(
 
     let parser = std::sync::Arc::new(tokio::sync::Mutex::new(AwsEventStreamParser::new()));
     let thinking_parser = std::sync::Arc::new(tokio::sync::Mutex::new(ThinkingParser::new()));
-    let usage_capture: std::sync::Arc<tokio::sync::Mutex<Option<crate::streaming::parser::UsageInfo>>> =
-        std::sync::Arc::new(tokio::sync::Mutex::new(None));
+    let usage_capture: std::sync::Arc<
+        tokio::sync::Mutex<Option<crate::streaming::parser::UsageInfo>>,
+    > = std::sync::Arc::new(tokio::sync::Mutex::new(None));
     let request_id_for_body = request_id.clone();
     let model_for_body = display_model.clone();
     let parser_clone = parser.clone();
@@ -301,7 +320,7 @@ async fn handle_streaming(
                 yield Ok::<bytes::Bytes, std::io::Error>(chunk);
             }
             Ok(Some(Err(e))) => {
-                yield Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()));
+                yield Err(std::io::Error::other(e.to_string()));
                 return;
             }
             Ok(None) => {
@@ -322,7 +341,7 @@ async fn handle_streaming(
             match item {
                 Ok(chunk) => yield Ok(chunk),
                 Err(e) => {
-                    yield Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()));
+                    yield Err(std::io::Error::other(e.to_string()));
                     return;
                 }
             }
@@ -350,7 +369,8 @@ async fn handle_streaming(
                                 let parsed = tp.feed(&text);
                                 drop(tp);
 
-                                let handling = crate::utils::thinking::get_fake_reasoning_handling();
+                                let handling =
+                                    crate::utils::thinking::get_fake_reasoning_handling();
                                 let (reasoning_out, content_prepend) =
                                     crate::utils::thinking::apply_reasoning_handling(
                                         parsed.thinking_content,
@@ -359,20 +379,29 @@ async fn handle_streaming(
 
                                 if let Some(reasoning) = reasoning_out {
                                     if !reasoning.is_empty() {
-                                        output.push(Ok(make_reasoning_chunk(reasoning, &request_id, &model)));
+                                        output.push(Ok(make_reasoning_chunk(
+                                            reasoning,
+                                            &request_id,
+                                            &model,
+                                        )));
                                     }
                                 }
 
-                                let combined_content = match (content_prepend, parsed.regular_content) {
-                                    (Some(pre), Some(reg)) => Some(format!("{}{}", pre, reg)),
-                                    (Some(pre), None) => Some(pre),
-                                    (None, Some(reg)) => Some(reg),
-                                    (None, None) => None,
-                                };
+                                let combined_content =
+                                    match (content_prepend, parsed.regular_content) {
+                                        (Some(pre), Some(reg)) => Some(format!("{}{}", pre, reg)),
+                                        (Some(pre), None) => Some(pre),
+                                        (None, Some(reg)) => Some(reg),
+                                        (None, None) => None,
+                                    };
 
                                 if let Some(content) = combined_content {
                                     if !content.is_empty() {
-                                        output.push(Ok(make_content_chunk(content, &request_id, &model)));
+                                        output.push(Ok(make_content_chunk(
+                                            content,
+                                            &request_id,
+                                            &model,
+                                        )));
                                     }
                                 }
                             }
@@ -380,7 +409,9 @@ async fn handle_streaming(
                                 *usage_cap.lock().await = Some(u);
                             }
                             other => {
-                                if let Some(sse) = convert_event_to_openai_sse(&other, &request_id, &model) {
+                                if let Some(sse) =
+                                    convert_event_to_openai_sse(&other, &request_id, &model)
+                                {
                                     output.push(Ok(sse));
                                 }
                             }
@@ -468,7 +499,10 @@ async fn handle_streaming(
     let sse_stream = combined.map(|res| {
         res.map(|bytes| {
             let s = String::from_utf8_lossy(&bytes).to_string();
-            let trimmed = s.trim_start_matches("data: ").trim_end_matches("\n\n").to_string();
+            let trimmed = s
+                .trim_start_matches("data: ")
+                .trim_end_matches("\n\n")
+                .to_string();
             Event::default().data(trimmed)
         })
     });
@@ -495,7 +529,9 @@ fn inject_truncation_recovery_openai(
         if msg.role != "tool" {
             continue;
         }
-        let Some(ref tool_call_id) = msg.tool_call_id else { continue; };
+        let Some(ref tool_call_id) = msg.tool_call_id else {
+            continue;
+        };
         if let Some(trunc) = state.truncation_cache.take_tool_truncation(tool_call_id) {
             let recovery_msg = crate::utils::truncation::generate_truncation_tool_result(
                 &trunc.tool_name,

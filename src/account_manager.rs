@@ -40,7 +40,9 @@ impl Account {
         if self.failures == 0 {
             return false;
         }
-        let Some(last_failure) = self.last_failure_time else { return false; };
+        let Some(last_failure) = self.last_failure_time else {
+            return false;
+        };
         let backoff = (2u64.saturating_pow(self.failures.saturating_sub(1)))
             .min(MAX_BACKOFF_MULTIPLIER as u64);
         let effective_timeout = Duration::from_secs(RECOVERY_TIMEOUT_SECS * backoff);
@@ -70,10 +72,7 @@ impl AccountManager {
         }
     }
 
-    pub async fn get_next_account(
-        &self,
-        exclude: &[String],
-    ) -> Option<Arc<AuthManager>> {
+    pub async fn get_next_account(&self, exclude: &[String]) -> Option<Arc<AuthManager>> {
         let accounts = self.accounts.lock().await;
         let start = *self.current_index.lock().await;
         let n = accounts.len();
@@ -144,13 +143,16 @@ mod tests {
     use super::*;
 
     fn make_auth() -> Arc<AuthManager> {
-        Arc::new(AuthManager::new(
-            "test-token".to_string(),
-            "us-east-1".to_string(),
-            None,
-            None,
-            None,
-        ).unwrap())
+        Arc::new(
+            AuthManager::new(
+                "test-token".to_string(),
+                "us-east-1".to_string(),
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        )
     }
 
     #[tokio::test]

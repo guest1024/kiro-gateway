@@ -1,9 +1,9 @@
 use crate::auth::AuthManager;
 use crate::error::{Error, Result};
 use reqwest::{Client, Response, StatusCode};
+use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
-use serde::Serialize;
 
 const MAX_RETRIES: u32 = 3;
 const FIRST_TOKEN_MAX_RETRIES: u32 = 3;
@@ -47,10 +47,7 @@ pub struct KiroHttpClient {
 fn machine_fingerprint() -> String {
     use sha2::{Digest, Sha256};
     let hostname = std::env::var("HOSTNAME")
-        .or_else(|_| {
-            std::fs::read_to_string("/etc/hostname")
-                .map(|s| s.trim().to_string())
-        })
+        .or_else(|_| std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()))
         .unwrap_or_else(|_| "unknown".to_string());
     let username = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -172,12 +169,7 @@ impl KiroHttpClient {
                     }
                 }
                 Err(e) if e.is_timeout() => {
-                    tracing::warn!(
-                        "Timeout (attempt {}/{}): {}",
-                        attempt + 1,
-                        MAX_RETRIES,
-                        e
-                    );
+                    tracing::warn!("Timeout (attempt {}/{}): {}", attempt + 1, MAX_RETRIES, e);
                     if attempt < MAX_RETRIES - 1 {
                         tokio::time::sleep(exponential_backoff(attempt)).await;
                         continue;
@@ -191,7 +183,10 @@ impl KiroHttpClient {
             }
         }
 
-        Err(Error::Internal(format!("Max retries ({}) exceeded", MAX_RETRIES)))
+        Err(Error::Internal(format!(
+            "Max retries ({}) exceeded",
+            MAX_RETRIES
+        )))
     }
 
     pub async fn post_streaming_with_first_token_retry<T: Serialize>(
@@ -321,14 +316,7 @@ mod tests {
     #[test]
     fn test_build_url() {
         let auth = Arc::new(
-            AuthManager::new(
-                "test".into(),
-                "us-east-1".into(),
-                None,
-                None,
-                None,
-            )
-            .unwrap(),
+            AuthManager::new("test".into(), "us-east-1".into(), None, None, None).unwrap(),
         );
         let client = KiroHttpClient::new(auth, "us-east-1".into()).unwrap();
         assert_eq!(

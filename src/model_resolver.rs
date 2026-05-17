@@ -1,9 +1,9 @@
+use crate::auth::AuthManager;
+use crate::error::Result;
+use serde::Deserialize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
-use serde::Deserialize;
-use crate::auth::AuthManager;
-use crate::error::Result;
 
 const CACHE_TTL_SECS: u64 = 3600;
 const LIST_MODELS_ENDPOINT: &str = "/ListAvailableModels";
@@ -26,15 +26,12 @@ const HIDDEN_MODELS: &[&str] = &[
 ];
 
 #[allow(dead_code)]
-const HIDDEN_MODELS_WITH_INTERNAL_ID: &[(&str, &str)] = &[
-    ("claude-3.7-sonnet", "CLAUDE_3_7_SONNET_20250219_V1_0"),
-];
+const HIDDEN_MODELS_WITH_INTERNAL_ID: &[(&str, &str)] =
+    &[("claude-3.7-sonnet", "CLAUDE_3_7_SONNET_20250219_V1_0")];
 
 const HIDDEN_FROM_LIST: &[&str] = &["auto"];
 
-const MODEL_ALIASES: &[(&str, &str)] = &[
-    ("auto-kiro", "auto"),
-];
+const MODEL_ALIASES: &[(&str, &str)] = &[("auto-kiro", "auto")];
 
 #[derive(Debug, Deserialize)]
 struct ListModelsResponse {
@@ -77,11 +74,15 @@ impl ModelResolver {
         let initial_models: Vec<ModelInfo> = FALLBACK_MODELS
             .iter()
             .chain(HIDDEN_MODELS.iter())
-            .map(|id| ModelInfo { model_id: id.to_string() })
+            .map(|id| ModelInfo {
+                model_id: id.to_string(),
+            })
             .chain(
                 HIDDEN_MODELS_WITH_INTERNAL_ID
                     .iter()
-                    .map(|(display, _)| ModelInfo { model_id: display.to_string() })
+                    .map(|(display, _)| ModelInfo {
+                        model_id: display.to_string(),
+                    }),
             )
             .collect();
 
@@ -112,7 +113,8 @@ impl ModelResolver {
     pub async fn list_models(&self) -> Vec<ModelInfo> {
         self.refresh_if_stale().await;
         let cache = self.cache.read().await;
-        cache.models
+        cache
+            .models
             .iter()
             .filter(|m| !is_hidden_from_list(&m.model_id))
             .cloned()
@@ -130,7 +132,10 @@ impl ModelResolver {
 
         if needs_refresh {
             if let Err(e) = self.fetch_and_update().await {
-                tracing::warn!("Failed to refresh model list: {}. Using cached/fallback.", e);
+                tracing::warn!(
+                    "Failed to refresh model list: {}. Using cached/fallback.",
+                    e
+                );
             }
         }
     }
@@ -174,7 +179,9 @@ impl ModelResolver {
         let mut models: Vec<ModelInfo> = data
             .models
             .into_iter()
-            .map(|m| ModelInfo { model_id: normalize_model_name(&m.model_id) })
+            .map(|m| ModelInfo {
+                model_id: normalize_model_name(&m.model_id),
+            })
             .collect();
 
         for hidden in HIDDEN_MODELS {
@@ -273,8 +280,10 @@ pub fn normalize_model_name(name: &str) -> String {
     if parts.len() >= 2 {
         let last = parts[0];
         let second_last = parts[1];
-        if last.len() == 1 && last.chars().all(|c| c.is_ascii_digit())
-            && second_last.len() == 1 && second_last.chars().all(|c| c.is_ascii_digit())
+        if last.len() == 1
+            && last.chars().all(|c| c.is_ascii_digit())
+            && second_last.len() == 1
+            && second_last.chars().all(|c| c.is_ascii_digit())
         {
             let prefix_end = result.len() - last.len() - second_last.len() - 2;
             result = format!("{}-{}.{}", &result[..prefix_end], second_last, last);
@@ -290,7 +299,10 @@ mod tests {
 
     #[test]
     fn test_normalize_strips_date() {
-        assert_eq!(normalize_model_name("claude-haiku-4-5-20251001"), "claude-haiku-4.5");
+        assert_eq!(
+            normalize_model_name("claude-haiku-4-5-20251001"),
+            "claude-haiku-4.5"
+        );
     }
 
     #[test]
@@ -300,12 +312,18 @@ mod tests {
 
     #[test]
     fn test_normalize_already_dot() {
-        assert_eq!(normalize_model_name("claude-sonnet-4.5"), "claude-sonnet-4.5");
+        assert_eq!(
+            normalize_model_name("claude-sonnet-4.5"),
+            "claude-sonnet-4.5"
+        );
     }
 
     #[test]
     fn test_normalize_no_change() {
-        assert_eq!(normalize_model_name("claude-3.7-sonnet"), "claude-3.7-sonnet");
+        assert_eq!(
+            normalize_model_name("claude-3.7-sonnet"),
+            "claude-3.7-sonnet"
+        );
     }
 
     #[test]
@@ -320,14 +338,26 @@ mod tests {
 
     #[test]
     fn test_normalize_inverted_with_suffix() {
-        assert_eq!(normalize_model_name("claude-4.5-opus-high"), "claude-opus-4.5");
-        assert_eq!(normalize_model_name("claude-4.5-sonnet-low"), "claude-sonnet-4.5");
-        assert_eq!(normalize_model_name("claude-4.5-haiku-fast"), "claude-haiku-4.5");
+        assert_eq!(
+            normalize_model_name("claude-4.5-opus-high"),
+            "claude-opus-4.5"
+        );
+        assert_eq!(
+            normalize_model_name("claude-4.5-sonnet-low"),
+            "claude-sonnet-4.5"
+        );
+        assert_eq!(
+            normalize_model_name("claude-4.5-haiku-fast"),
+            "claude-haiku-4.5"
+        );
     }
 
     #[test]
     fn test_normalize_inverted_no_suffix_unchanged() {
-        assert_eq!(normalize_model_name("claude-3.7-sonnet"), "claude-3.7-sonnet");
+        assert_eq!(
+            normalize_model_name("claude-3.7-sonnet"),
+            "claude-3.7-sonnet"
+        );
     }
 
     #[test]
@@ -340,13 +370,8 @@ mod tests {
     #[tokio::test]
     async fn test_model_resolver_alias() {
         let auth = Arc::new(
-            crate::auth::AuthManager::new(
-                "test".into(),
-                "us-east-1".into(),
-                None,
-                None,
-                None,
-            ).unwrap()
+            crate::auth::AuthManager::new("test".into(), "us-east-1".into(), None, None, None)
+                .unwrap(),
         );
         let resolver = ModelResolver::new(auth, "us-east-1".into());
         let resolved = resolver.resolve("auto-kiro").await;

@@ -1,5 +1,4 @@
-use crate::models::kiro::{KiroPayload, HistoryMessage};
-use serde_json;
+use crate::models::kiro::{HistoryMessage, KiroPayload};
 
 #[allow(dead_code)]
 const KIRO_MAX_PAYLOAD_BYTES: usize = 600_000;
@@ -16,9 +15,7 @@ pub struct TrimStats {
 
 #[allow(dead_code)]
 pub fn check_payload_size(payload: &KiroPayload) -> usize {
-    serde_json::to_vec(payload)
-        .map(|v| v.len())
-        .unwrap_or(0)
+    serde_json::to_vec(payload).map(|v| v.len()).unwrap_or(0)
 }
 
 #[allow(dead_code)]
@@ -37,9 +34,7 @@ pub fn trim_payload_to_limit(payload: &mut KiroPayload, max_bytes: usize) -> Tri
         };
     }
 
-    while payload.conversation_state.history.len() > 2
-        && check_payload_size(payload) > max_bytes
-    {
+    while payload.conversation_state.history.len() > 2 && check_payload_size(payload) > max_bytes {
         payload.conversation_state.history.remove(0);
         payload.conversation_state.history.remove(0);
     }

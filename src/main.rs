@@ -1,27 +1,31 @@
-mod config;
-mod error;
-mod routes;
+mod account_errors;
+mod account_manager;
 mod auth;
-mod models;
+mod config;
 mod converters;
-mod http;
-mod streaming;
-mod model_resolver;
-mod utils;
 mod debug_logger;
 mod debug_middleware;
-mod tokenizer;
+mod error;
+mod http;
+mod kiro_errors;
+mod mcp_tools;
+mod model_resolver;
+mod models;
 mod network_errors;
 mod payload_guards;
-mod kiro_errors;
+mod routes;
+mod streaming;
+mod tokenizer;
 mod truncation_state;
-mod mcp_tools;
-mod account_manager;
-mod account_errors;
+mod utils;
 
-use axum::{routing::{get, post}, Router, middleware};
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+use axum::{
+    middleware,
+    routing::{get, post},
+    Router,
+};
 use std::sync::Arc;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -56,8 +60,10 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = config::Config::load()?;
-    
-    let api_region = config.kiro_api_region.clone()
+
+    let api_region = config
+        .kiro_api_region
+        .clone()
         .unwrap_or_else(|| config.kiro_region.clone());
 
     tracing::info!(
@@ -110,9 +116,15 @@ async fn main() -> anyhow::Result<()> {
     let debug_logger_for_middleware = debug_logger_arc.clone();
     let api_routes = Router::new()
         .route("/v1/models", get(routes::openai::list_models))
-        .route("/v1/chat/completions", post(routes::openai::chat_completions))
+        .route(
+            "/v1/chat/completions",
+            post(routes::openai::chat_completions),
+        )
         .route("/v1/messages", post(routes::anthropic::messages))
-        .route("/v1/messages/count_tokens", post(routes::anthropic::count_tokens))
+        .route(
+            "/v1/messages/count_tokens",
+            post(routes::anthropic::count_tokens),
+        )
         .layer(middleware::from_fn(auth::verify_api_key))
         .layer(middleware::from_fn_with_state(
             debug_logger_for_middleware,
@@ -120,9 +132,9 @@ async fn main() -> anyhow::Result<()> {
              req: axum::extract::Request,
              next: axum::middleware::Next| async move {
                 debug_middleware::debug_logging_middleware_with_logger(logger, req, next).await
-            }
+            },
         ));
-    
+
     let app = Router::new()
         .route("/", get(routes::health::health_check))
         .route("/health", get(routes::health::health_check))
@@ -141,19 +153,58 @@ async fn main() -> anyhow::Result<()> {
 
     let addr = config.socket_addr()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    
-    tracing::info!("Server listening on http://{}", addr);
-    
-    axum::serve(listener, app).await?;
 
+    tracing::info!("Server listening on http://{}", addr);
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+
+    tracing::info!("Server stopped cleanly");
     Ok(())
+}
+
+/// Wait for Ctrl-C (SIGINT) or SIGTERM, whichever fires first.
+///
+/// Returning from this future causes axum to stop accepting new connections
+/// and wait for in-flight requests to complete before exiting.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::error!(error = %e, "Failed to install Ctrl-C handler");
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to install SIGTERM handler");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => tracing::info!("Received Ctrl-C, shutting down"),
+        _ = terminate => tracing::info!("Received SIGTERM, shutting down"),
+    }
 }
 
 async fn initialize_auth(config: &config::Config) -> anyhow::Result<auth::AuthManager> {
     if let Some(ref db_file) = config.kiro_cli_db_file {
         tracing::info!("Loading credentials from kiro-cli SQLite: {:?}", db_file);
-        return auth::AuthManager::load_from_sqlite_sync(db_file.clone(), config.kiro_region.clone())
-            .map_err(|e| anyhow::anyhow!("Failed to load SQLite credentials: {}", e));
+        return auth::AuthManager::load_from_sqlite_sync(
+            db_file.clone(),
+            config.kiro_region.clone(),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load SQLite credentials: {}", e));
     }
 
     if let Some(ref creds_file) = config.kiro_creds_file {

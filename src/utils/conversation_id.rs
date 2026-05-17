@@ -1,11 +1,13 @@
-use sha2::{Digest, Sha256};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 const STABLE_HASH_PREFIX_LEN: usize = 3;
 const CONTENT_SAMPLE_BYTES: usize = 100;
 const HASH_HEX_LEN: usize = 16;
 
-pub fn stable_conversation_id_from_openai(messages: &[crate::models::openai::ChatMessage]) -> String {
+pub fn stable_conversation_id_from_openai(
+    messages: &[crate::models::openai::ChatMessage],
+) -> String {
     if messages.is_empty() {
         return uuid::Uuid::new_v4().to_string();
     }
@@ -56,16 +58,16 @@ fn pick_key_messages(total: usize) -> Vec<usize> {
 }
 
 fn openai_msg_to_simplified(msg: &crate::models::openai::ChatMessage) -> Value {
-    use crate::models::openai::{MessageContent, ContentPart};
+    use crate::models::openai::{ContentPart, MessageContent};
     let role = msg.role.as_str();
     let content_str = match &msg.content {
         Some(MessageContent::Text(t)) => truncate_str(t, CONTENT_SAMPLE_BYTES),
         Some(MessageContent::Parts(parts)) => {
             let texts: Vec<String> = parts
                 .iter()
-                .filter_map(|p| match p {
-                    ContentPart::Text { text } => Some(text.clone()),
-                    ContentPart::ImageUrl { .. } => Some("[image]".to_string()),
+                .map(|p| match p {
+                    ContentPart::Text { text } => text.clone(),
+                    ContentPart::ImageUrl { .. } => "[image]".to_string(),
                 })
                 .collect();
             truncate_str(&texts.join(" "), CONTENT_SAMPLE_BYTES)
@@ -76,7 +78,7 @@ fn openai_msg_to_simplified(msg: &crate::models::openai::ChatMessage) -> Value {
 }
 
 fn anthropic_msg_to_simplified(msg: &crate::models::anthropic::Message) -> Value {
-    use crate::models::anthropic::{MessageContent, ContentBlock};
+    use crate::models::anthropic::{ContentBlock, MessageContent};
     let role = msg.role.as_str();
     let content_str = match &msg.content {
         MessageContent::Text(t) => truncate_str(t, CONTENT_SAMPLE_BYTES),

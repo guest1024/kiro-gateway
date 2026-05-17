@@ -233,7 +233,8 @@ impl AwsEventStreamParser {
         } else {
             match serde_json::from_str::<Value>(&args) {
                 Ok(parsed) => {
-                    tc.function.arguments = serde_json::to_string(&parsed).unwrap_or("{}".to_string());
+                    tc.function.arguments =
+                        serde_json::to_string(&parsed).unwrap_or("{}".to_string());
                 }
                 Err(_) => {
                     if let Some(info) = crate::utils::truncation::diagnose_json_truncation(&args) {
@@ -282,9 +283,7 @@ pub fn find_matching_brace(text: &str, start_pos: usize) -> Option<usize> {
     let mut in_string = false;
     let mut escape_next = false;
 
-    for i in start_pos..bytes.len() {
-        let ch = bytes[i];
-
+    for (i, &ch) in bytes.iter().enumerate().skip(start_pos) {
         if escape_next {
             escape_next = false;
             continue;
@@ -321,14 +320,25 @@ fn parse_usage_event(data: &Value) -> Option<UsageInfo> {
             total_tokens: total,
             ..Default::default()
         };
-        info.input_tokens = data.get("inputTokens").and_then(|v| v.as_u64())
+        info.input_tokens = data
+            .get("inputTokens")
+            .and_then(|v| v.as_u64())
             .or_else(|| data.get("input_tokens").and_then(|v| v.as_u64()));
-        info.output_tokens = data.get("outputTokens").and_then(|v| v.as_u64())
+        info.output_tokens = data
+            .get("outputTokens")
+            .and_then(|v| v.as_u64())
             .or_else(|| data.get("output_tokens").and_then(|v| v.as_u64()));
-        info.cache_read_input_tokens = data.get("cacheReadInputTokens").and_then(|v| v.as_u64())
+        info.cache_read_input_tokens = data
+            .get("cacheReadInputTokens")
+            .and_then(|v| v.as_u64())
             .or_else(|| data.get("cache_read_input_tokens").and_then(|v| v.as_u64()));
-        info.cache_creation_input_tokens = data.get("cacheCreationInputTokens").and_then(|v| v.as_u64())
-            .or_else(|| data.get("cache_creation_input_tokens").and_then(|v| v.as_u64()));
+        info.cache_creation_input_tokens = data
+            .get("cacheCreationInputTokens")
+            .and_then(|v| v.as_u64())
+            .or_else(|| {
+                data.get("cache_creation_input_tokens")
+                    .and_then(|v| v.as_u64())
+            });
         return Some(info);
     }
     None

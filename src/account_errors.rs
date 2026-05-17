@@ -10,13 +10,11 @@ pub enum ErrorType {
 pub fn classify_error(status: u16, reason: Option<&str>) -> ErrorType {
     match status {
         402 | 403 | 429 => ErrorType::Recoverable,
-        400 => {
-            match reason {
-                Some("CONTENT_LENGTH_EXCEEDS_THRESHOLD") => ErrorType::Fatal,
-                Some("MONTHLY_REQUEST_COUNT") => ErrorType::Recoverable,
-                _ => ErrorType::Fatal,
-            }
-        }
+        400 => match reason {
+            Some("CONTENT_LENGTH_EXCEEDS_THRESHOLD") => ErrorType::Fatal,
+            Some("MONTHLY_REQUEST_COUNT") => ErrorType::Recoverable,
+            _ => ErrorType::Fatal,
+        },
         500..=599 => ErrorType::Recoverable,
         _ => ErrorType::Fatal,
     }
@@ -37,7 +35,10 @@ pub fn classify_gateway_error(err: &Error) -> ErrorType {
 
 fn extract_reason_from_message(message: &str) -> Option<String> {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(message) {
-        return v.get("reason").and_then(|r| r.as_str()).map(|s| s.to_string());
+        return v
+            .get("reason")
+            .and_then(|r| r.as_str())
+            .map(|s| s.to_string());
     }
     None
 }
@@ -82,7 +83,10 @@ mod tests {
         let invalid_err = Error::InvalidRequest("bad tool name".to_string());
         assert_eq!(classify_gateway_error(&invalid_err), ErrorType::Fatal);
 
-        let kiro_err = Error::KiroApi { status: 429, message: "rate limit".to_string() };
+        let kiro_err = Error::KiroApi {
+            status: 429,
+            message: "rate limit".to_string(),
+        };
         assert_eq!(classify_gateway_error(&kiro_err), ErrorType::Recoverable);
     }
 }

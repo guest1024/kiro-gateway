@@ -1,8 +1,8 @@
 use axum::{
+    extract::rejection::JsonRejection,
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
-    extract::rejection::JsonRejection,
 };
 use serde_json::json;
 
@@ -60,9 +60,7 @@ impl From<JsonRejection> for Error {
             JsonRejection::MissingJsonContentType(_) => {
                 "Content-Type must be application/json".to_string()
             }
-            JsonRejection::BytesRejection(_) => {
-                "Failed to read request body".to_string()
-            }
+            JsonRejection::BytesRejection(_) => "Failed to read request body".to_string(),
             _ => rejection.to_string(),
         };
         Error::Validation(msg)
@@ -80,7 +78,10 @@ impl IntoResponse for Error {
                 message.clone(),
             ),
             Error::Network(_) => (StatusCode::BAD_GATEWAY, self.to_string()),
-            Error::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error".to_string()),
+            Error::Internal(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error".to_string(),
+            ),
             Error::Config(_) => (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()),
         };
 

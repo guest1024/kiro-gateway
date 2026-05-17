@@ -1,5 +1,5 @@
-use tiktoken_rs::{cl100k_base, CoreBPE};
 use std::sync::OnceLock;
+use tiktoken_rs::{cl100k_base, CoreBPE};
 
 #[allow(dead_code)]
 const CLAUDE_CORRECTION_FACTOR: f64 = 1.15;
@@ -9,27 +9,34 @@ static ENCODING: OnceLock<Option<CoreBPE>> = OnceLock::new();
 
 #[allow(dead_code)]
 fn get_encoding() -> Option<&'static CoreBPE> {
-    ENCODING.get_or_init(|| {
-        match cl100k_base() {
+    ENCODING
+        .get_or_init(|| match cl100k_base() {
             Ok(enc) => Some(enc),
             Err(e) => {
-                tracing::warn!("Failed to initialize tiktoken: {}. Token counts will be 0.", e);
+                tracing::warn!(
+                    "Failed to initialize tiktoken: {}. Token counts will be 0.",
+                    e
+                );
                 None
             }
-        }
-    }).as_ref()
+        })
+        .as_ref()
 }
 
 #[allow(dead_code)]
 pub fn count_text_tokens(text: &str) -> u32 {
-    let Some(enc) = get_encoding() else { return 0; };
+    let Some(enc) = get_encoding() else {
+        return 0;
+    };
     let tokens = enc.encode_with_special_tokens(text);
     (tokens.len() as f64 * CLAUDE_CORRECTION_FACTOR) as u32
 }
 
 #[allow(dead_code)]
 pub fn count_messages_tokens(messages: &[(&str, &str)]) -> u32 {
-    let Some(enc) = get_encoding() else { return 0; };
+    let Some(enc) = get_encoding() else {
+        return 0;
+    };
     let mut total = 0usize;
     for (role, content) in messages {
         total += enc.encode_with_special_tokens(role).len();

@@ -35,11 +35,9 @@ jobs:
 
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
-        continue-on-error: true
 
       - name: cargo clippy
         run: cargo clippy --bin kiro-gateway --all-targets -- -D warnings
-        continue-on-error: true
 
       - name: cargo build --release
         run: cargo build --release --bin kiro-gateway

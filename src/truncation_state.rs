@@ -76,7 +76,8 @@ impl TruncationStateCache {
     }
 
     pub fn has_tool_truncation(&self, tool_call_id: &str) -> bool {
-        self.tool_cache.lock()
+        self.tool_cache
+            .lock()
             .map(|c| c.contains_key(tool_call_id))
             .unwrap_or(false)
     }
@@ -131,7 +132,10 @@ mod tests {
         cache.record_content_truncation(&hash, "some content...");
         let entry = cache.take_content_truncation(&hash).unwrap();
         assert_eq!(entry.message_hash, hash);
-        assert!(cache.take_content_truncation(&hash).is_none(), "one-time retrieval");
+        assert!(
+            cache.take_content_truncation(&hash).is_none(),
+            "one-time retrieval"
+        );
     }
 
     #[test]

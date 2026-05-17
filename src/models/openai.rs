@@ -38,16 +38,16 @@ pub struct StreamOptions {
 pub struct ChatMessage {
     pub role: String,
     pub content: Option<MessageContent>,
-    
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
-    
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
 }
@@ -172,10 +172,10 @@ pub struct ChunkChoice {
 pub struct Delta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-    
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
-    
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
 
@@ -195,13 +195,13 @@ mod tests {
                 {"role": "user", "content": "Hello"}
             ]
         }"#;
-        
+
         let req: ChatCompletionRequest = serde_json::from_str(json).unwrap();
         assert_eq!(req.model, "claude-sonnet-4.5");
         assert_eq!(req.messages.len(), 1);
         assert!(!req.stream);
     }
-    
+
     #[test]
     fn test_message_content_variants() {
         let text = MessageContent::Text("Hello".to_string());

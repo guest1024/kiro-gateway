@@ -282,20 +282,16 @@ cargo run
 
 ## 已知技术债
 
-### 必须解决（阻塞生产）
-- **Token 持久化**：`refresh` 后还没有把新 token 写回凭证文件 / SQLite，进程重启会丢失。
-  - 位置：`src/auth/manager.rs::save_credentials`（已实现接口，写回时机待接入）
-- **Retry / 错误观测**：429/5xx 重试次数没有 metrics，难以做 SLO。
-
 ### 应该解决（功能缺口）
-- AWS SSO OIDC 完整设备授权流（当前只支持已经握手过的 client_id/secret 走 refresh）
-- 优雅关闭（SIGTERM 收到后等待 in-flight 请求结束）
+- AWS SSO OIDC 设备授权完整流程（仅当 gateway 想取代 kiro-cli 做首次登录时才需要；当前 gateway 复用 kiro-cli/IDE 已注册的 client_id/secret 走 refresh，已够用）
 - 完整的请求大小自适应截断策略（当前是粗粒度阈值）
+- Retry / 错误观测：429/5xx 重试次数没有 metrics，难以做 SLO
 
 ### 可选（锦上添花）
 - HTTP/2 支持（reqwest 默认 HTTP/1.1）
 - Prometheus / OpenTelemetry metrics
 - 静态二进制（musl 构建）
+- `/v1/messages/count_tokens` 用 tokenizer 真实计数，当前是估算
 
 ### 已完成（旧版"未实现"清单的更新）
 - ✅ kiro-cli SQLite 模式（`src/auth/sqlite.rs`）
@@ -306,6 +302,10 @@ cargo run
 - ✅ 长工具描述外移（`src/converters/tools.rs`）
 - ✅ Tokenizer（`src/tokenizer.rs`）
 - ✅ 截断恢复（`src/utils/truncation.rs` + `src/truncation_state.rs`）
+- ✅ Token 持久化写回（`src/auth/manager.rs::persist_credentials` — JSON + SQLite 双向）
+- ✅ 优雅关闭（`src/main.rs::shutdown_signal` — SIGINT/SIGTERM + axum graceful shutdown）
+- ✅ Clippy 严格模式（CI 强制 `-D warnings`，rustfmt + clippy 都已纳入门禁）
+- ✅ Config 测试 env-var race 修复（`ENV_LOCK` 串行化）
 
 ## 文档索引
 
