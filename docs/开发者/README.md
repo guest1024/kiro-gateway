@@ -70,7 +70,7 @@
 ```bash
 cargo fmt --all -- --check
 cargo clippy --bin kiro-gateway --all-targets -- -D warnings
-cargo test --bin kiro-gateway          # 期望 126 passed
+cargo test --bin kiro-gateway          # 期望 150 passed
 cargo build --release                  # 0 warnings
 ```
 

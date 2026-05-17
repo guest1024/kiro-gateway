@@ -22,7 +22,7 @@ cargo clippy --bin kiro-gateway --all-targets -- -D warnings && \
 cargo test --bin kiro-gateway && \
 cargo build --release
 
-# 期望:全绿,126 tests passed,0 warnings
+# 期望:全绿,150 tests passed,0 warnings
 ```
 
 跑通就读 [Rust 总交接](./Rust总交接.md)。

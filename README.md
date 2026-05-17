@@ -9,7 +9,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Rust 1.75+](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
 [![Axum](https://img.shields.io/badge/axum-0.7+-green.svg)](https://github.com/tokio-rs/axum)
-[![Tests](https://img.shields.io/badge/tests-126%20passing-brightgreen.svg)](#-验证)
+[![Tests](https://img.shields.io/badge/tests-150%20passing-brightgreen.svg)](#-验证)
 
 把 Kiro 的 Claude / GLM / DeepSeek / MiniMax / Qwen 等模型，通过 OpenAI 或 Anthropic 兼容协议，接到 **Cursor / Claude Code / Cline / OpenCode / Roo Code / Kilo Code / Continue / OpenAI SDK / LangChain** 等任意工具里。
 
@@ -475,7 +475,7 @@ sum by (strategy) (rate(kiro_gateway_payload_trim_total[1m]))
 ```bash
 cargo fmt --all -- --check
 cargo clippy --bin kiro-gateway --all-targets -- -D warnings
-cargo test --bin kiro-gateway        # 期望:126 passed
+cargo test --bin kiro-gateway        # 期望:150 passed
 cargo build --release                # 0 warnings
 
 # Docker
