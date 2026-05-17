@@ -10,6 +10,7 @@
 |---|---|
 | [rust-usage-guide.md](./rust-usage-guide.md) | **使用教程** — 从零开始 5 分钟启动，30 分钟接入工具链；含故障排查、性能调优、FAQ |
 | [rust-handoff.md](./rust-handoff.md) | **Rust 版本交接文档** — 当前状态、关键文件地图、踩过的坑、紧急排错指南、技术债 |
+| [rust-session-handoff-2026-05-17.md](./rust-session-handoff-2026-05-17.md) | **本次会话交接** — Python 移除 + P0/P1 加固的变更记录、待办清单、推荐执行顺序 |
 | [rust-replication-journey.md](./rust-replication-journey.md) | **复刻思路记录** — 关键发现、设计决策、为什么这么实现、给后来者的建议 |
 | [rust-prompt-caching.md](./rust-prompt-caching.md) | **Prompt Caching 研究与修复** — 根因分析（3个bug）、稳定ID算法、cache stats转发、使用指南 |
 | [rust-rewrite-design.md](./rust-rewrite-design.md) | Rust 架构设计（启动时的规划文档） |
