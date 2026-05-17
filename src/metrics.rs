@@ -9,6 +9,8 @@ pub const FIRST_TOKEN_LATENCY: &str = "kiro_gateway_first_token_latency_seconds"
 pub const UPSTREAM_RETRIES_TOTAL: &str = "kiro_gateway_upstream_retries_total";
 pub const UPSTREAM_REQUESTS_TOTAL: &str = "kiro_gateway_upstream_requests_total";
 pub const TOKEN_REFRESH_TOTAL: &str = "kiro_gateway_token_refresh_total";
+pub const PAYLOAD_TRIM_TOTAL: &str = "kiro_gateway_payload_trim_total";
+pub const PAYLOAD_TRIM_DROPPED_ENTRIES: &str = "kiro_gateway_payload_trim_dropped_entries";
 
 /// Install the Prometheus recorder once for the whole process.
 ///
@@ -65,6 +67,14 @@ fn describe_metrics() {
         TOKEN_REFRESH_TOTAL,
         "Number of token refresh attempts, labelled by outcome (success/failure)"
     );
+    metrics::describe_counter!(
+        PAYLOAD_TRIM_TOTAL,
+        "Number of times the auto-trim path engaged, labelled by strategy (tokens|bytes)"
+    );
+    metrics::describe_counter!(
+        PAYLOAD_TRIM_DROPPED_ENTRIES,
+        "Total history entries dropped by auto-trim, labelled by strategy"
+    );
 }
 
 #[cfg(test)]
@@ -96,6 +106,8 @@ mod tests {
             UPSTREAM_RETRIES_TOTAL,
             UPSTREAM_REQUESTS_TOTAL,
             TOKEN_REFRESH_TOTAL,
+            PAYLOAD_TRIM_TOTAL,
+            PAYLOAD_TRIM_DROPPED_ENTRIES,
         ] {
             assert!(
                 name.starts_with("kiro_gateway_"),

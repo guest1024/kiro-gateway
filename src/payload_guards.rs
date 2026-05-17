@@ -105,6 +105,16 @@ pub fn trim_payload_to_limit(payload: &mut KiroPayload, max_bytes: usize) -> Tri
     let final_tokens = count_payload_tokens(payload);
 
     if original_entries != final_entries {
+        metrics::counter!(
+            crate::metrics::PAYLOAD_TRIM_TOTAL,
+            "strategy" => "bytes",
+        )
+        .increment(1);
+        metrics::counter!(
+            crate::metrics::PAYLOAD_TRIM_DROPPED_ENTRIES,
+            "strategy" => "bytes",
+        )
+        .increment((original_entries - final_entries) as u64);
         tracing::warn!(
             original_entries = original_entries,
             final_entries = final_entries,
@@ -179,6 +189,16 @@ pub fn trim_to_token_budget(
     let final_tokens = count_payload_tokens(payload);
 
     if original_entries != final_entries {
+        metrics::counter!(
+            crate::metrics::PAYLOAD_TRIM_TOTAL,
+            "strategy" => "tokens",
+        )
+        .increment(1);
+        metrics::counter!(
+            crate::metrics::PAYLOAD_TRIM_DROPPED_ENTRIES,
+            "strategy" => "tokens",
+        )
+        .increment((original_entries - final_entries) as u64);
         tracing::warn!(
             original_entries = original_entries,
             final_entries = final_entries,
