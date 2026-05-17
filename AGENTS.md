@@ -801,7 +801,7 @@ DEBUG_MODE="errors" RUST_LOG=debug ./target/release/kiro-gateway
 ## Resources
 
 - **README.md**: User-facing documentation
-- **docs/dev/**: Developer documentation (architecture, handoff, protocol notes)
+- **docs/**: Documentation hub (使用者 / 开发者 / 交接, all in Chinese)
 - **.env.example**: Configuration template
 - **GitHub Issues**: https://github.com/jwadow/kiro-gateway/issues
 

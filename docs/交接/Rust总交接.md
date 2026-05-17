@@ -176,7 +176,7 @@ HTTP 流式响应 (Sse::new)
 | 时间 | 事件 | 决策 |
 |------|------|------|
 | 启动 | 仓库 ~18000 行 Python，决定 Rust 重写 | axum + tokio + reqwest + serde |
-| Phase 1 | 6 阶段计划制定（rust-implementation-plan.md） | 按"基础设施 → 转换器 → 流式 → 路由 → 认证 → 高级特性"递进 |
+| Phase 1 | 6 阶段计划制定（../开发者/实施计划.md） | 按"基础设施 → 转换器 → 流式 → 路由 → 认证 → 高级特性"递进 |
 | Phase 2 | parser 错了 — 按 AWS binary spec 实现 | 改用 Python 的 pattern matching 思路 |
 | Phase 3 | 第一次"完成" — 50% 实际复刻度 | 加 mock E2E 测试桩，发现 8 个隐性 bug |
 | Phase 4 | 工具循环不接续 — toolResults 路径错 | 重构 collect_tool_results 走 Anthropic 专用通道 |
@@ -198,7 +198,7 @@ HTTP 流式响应 (Sse::new)
    ```
 5. **跑 mock 端到端**。用 `tests/mock_kiro_server.py`，必须 OpenAI + Anthropic 双侧都过。
 6. **接入真实客户端实测**。流式行为单测覆盖不到，必须人工验证。
-7. **更新 `docs/dev/rust-replication-journey.md`** 的"还没做的事"列表。
+7. **更新 `docs/开发者/../开发者/复刻思路.md`** 的"还没做的事"列表。
 
 ## 测试策略
 
@@ -241,7 +241,7 @@ cargo run
 每个场景都覆盖 OpenAI + Anthropic、流式 + 非流式。
 
 ### 接入真实客户端
-按 `docs/dev/rust-usage-guide.md` 的教程配置 Cursor / Cline / Claude Code。
+按 `docs/开发者/../使用者/使用指南.md` 的教程配置 Cursor / Cline / Claude Code。
 
 ## 添加新功能的标准流程
 
@@ -254,7 +254,7 @@ cargo run
    ```
 5. **跑 mock 端到端**。用 `tests/mock_kiro_server.py`，必须 OpenAI + Anthropic 双侧都过。
 6. **接入真实客户端实测**。流式行为单测覆盖不到，必须人工验证。
-7. **更新 `docs/dev/rust-replication-journey.md`** 的"还没做的事"列表。
+7. **更新 `docs/开发者/../开发者/复刻思路.md`** 的"还没做的事"列表。
 
 ## 紧急排错指南
 
@@ -310,11 +310,11 @@ cargo run
 ## 文档索引
 
 按场景查阅：
-- 想理解为什么这么实现 → [`rust-replication-journey.md`](rust-replication-journey.md)
+- 想理解为什么这么实现 → [`../开发者/复刻思路.md`](../开发者/复刻思路.md)
 - 想知道当前能做什么 → 本文档（Handoff）
-- 想用起来 → [`rust-usage-guide.md`](rust-usage-guide.md)
-- 想看 Kiro 协议细节 → [`kiro-api-protocol.md`](kiro-api-protocol.md)
-- 想看 Python 原版架构 → [`architecture.md`](architecture.md)
+- 想用起来 → [`../使用者/使用指南.md`](../使用者/使用指南.md)
+- 想看 Kiro 协议细节 → [`../开发者/Kiro-协议.md`](../开发者/Kiro-协议.md)
+- 想看 Python 原版架构 → [`../开发者/架构.md`](../开发者/架构.md)
 
 ## Python → Rust 切换交接（2026-05-17）
 
@@ -341,8 +341,8 @@ cargo run
 
 ### 保留清单
 - `tests/mock_kiro_server.py` — E2E 测试桩，仅在调试时手工启动
-- `docs/zh/`、`docs/en/` 等多语言 README — 用户文档不变
-- `docs/dev/architecture.md`、`docs/dev/HANDOVER.md`、`docs/dev/kiro-api-protocol.md` — Python 时代的架构与协议参考，对 Rust 实现仍是真理之源
+- 仓库已切到中文单语文档（`docs/使用者/`、`docs/开发者/`、`docs/交接/`），旧的 `docs/zh/`、`docs/en/` 等多语言 README 已合并进根 `README.md`
+- `docs/开发者/架构.md`、`docs/交接/Python版本.md`、`docs/开发者/Kiro-协议.md` — Python 时代的架构与协议参考，对 Rust 实现仍是真理之源
 
 ### 切换后验证
 ```bash

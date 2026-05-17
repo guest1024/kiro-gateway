@@ -10,22 +10,22 @@
 本次工作分三个阶段：
 
 1. **逆向分析** — 深入阅读源码，参考 cockpit-tools 项目，系统梳理 Kiro API 协议细节
-2. **文档建设** — 在 `docs/dev/` 下建立完整的开发者文档体系
+2. **文档建设** — 在 `docs/开发者/` 下建立完整的开发者文档体系
 3. **代码优化** — 修复 Anthropic API 规范偏差，补充未覆盖功能
 
 ---
 
-## 文档建设（`docs/dev/`）
+## 文档建设（`docs/开发者/`）
 
 | 文档 | 内容 |
 |---|---|
 | `README.md` | 目录索引与快速导航 |
-| `architecture.md` | 整体架构、6 阶段请求流程、关键转换细节、开发注意事项 |
-| `kiro-api-protocol.md` | Kiro 私有 API 协议（逆向）：端点、payload 结构、AWS Event Stream 格式、认证流程、已知限制 |
-| `anthropic-api-response-format.md` | Anthropic API 响应格式完整参考：流式/非流式事件、字段说明 |
-| `compatibility.md` | 生态兼容性：Claude Code、OpenCode、Cursor、Cline 接入方式与已知问题 |
-| `compliance-plan.md` | API 规范合规性分析：3 个偏差的修复记录 |
-| `cockpit_kiro.md` | cockpit-tools 项目 Kiro 实现分析：OAuth 流程、配额 API、区域映射 |
+| `../开发者/架构.md` | 整体架构、6 阶段请求流程、关键转换细节、开发注意事项 |
+| `../开发者/Kiro-协议.md` | Kiro 私有 API 协议（逆向）：端点、payload 结构、AWS Event Stream 格式、认证流程、已知限制 |
+| `../开发者/Anthropic-响应格式.md` | Anthropic API 响应格式完整参考：流式/非流式事件、字段说明 |
+| `../使用者/客户端兼容性.md` | 生态兼容性：Claude Code、OpenCode、Cursor、Cline 接入方式与已知问题 |
+| `../开发者/合规性计划.md` | API 规范合规性分析：3 个偏差的修复记录 |
+| `../开发者/cockpit-逆向分析.md` | cockpit-tools 项目 Kiro 实现分析：OAuth 流程、配额 API、区域映射 |
 
 ---
 

@@ -2,532 +2,266 @@
 
 # 👻 Kiro Gateway
 
-**Proxy gateway for Kiro API (Amazon Q Developer / AWS CodeWhisperer)**
+**Kiro API（Amazon Q Developer / AWS CodeWhisperer）代理网关 · Rust 重写版**
 
-🇬🇧 English • [🇷🇺 Русский](docs/ru/README.md) • [🇨🇳 中文](docs/zh/README.md) • [🇪🇸 Español](docs/es/README.md) • [🇮🇩 Indonesia](docs/id/README.md) • [🇧🇷 Português](docs/pt/README.md) • [🇯🇵 日本語](docs/ja/README.md) • [🇰🇷 한국어](docs/ko/README.md)
-
-Made with ❤️ by [@Jwadow](https://github.com/jwadow)
+由 [@Jwadow](https://github.com/jwadow) 用 ❤️ 开源
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Rust 1.75+](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
 [![Axum](https://img.shields.io/badge/axum-0.7+-green.svg)](https://github.com/tokio-rs/axum)
-[![Sponsor](https://img.shields.io/badge/💖_Sponsor-Support_Development-ff69b4)](#-support-the-project)
+[![Tests](https://img.shields.io/badge/tests-126%20passing-brightgreen.svg)](#-验证)
 
-*Use Claude models from Kiro with Claude Code, OpenCode, OpenClaw, Claw Code, Codex app, Cursor, Cline, Roo Code, Kilo Code, Obsidian, OpenAI SDK, LangChain, Continue and other OpenAI or Anthropic compatible tools*
+把 Kiro 的 Claude / GLM / DeepSeek / MiniMax / Qwen 等模型，通过 OpenAI 或 Anthropic 兼容协议，接到 **Cursor / Claude Code / Cline / OpenCode / Roo Code / Kilo Code / Continue / OpenAI SDK / LangChain** 等任意工具里。
 
-[Models](#-supported-models) • [Features](#-features) • [Quick Start](#-quick-start) • [Configuration](#%EF%B8%8F-configuration) • [💖 Sponsor](#-support-the-project)
+[模型](#-可用模型) · [功能](#-功能特性) · [快速开始](#-快速开始) · [配置](#-配置) · [中国网络](#-中国大陆网络) · [文档](./docs/README.md)
 
 </div>
 
 ---
 
-## 🤖 Available Models (Free List)
+## 🤖 可用模型
 
-> ⚠️ **Important:** Model availability depends on your Kiro tier (free/paid). The gateway provides access to whatever models are available in your IDE or CLI based on your subscription. The list below shows models commonly available on the **free tier**.
+> ⚠️ 实际可用模型取决于你的 Kiro 套餐（免费 / 付费）。网关只代理你 IDE / CLI 当前能拿到的模型清单。下表是 **免费档** 当前常见的模型。
+>
+> 🔒 Claude Opus 4.5 已于 2026-01-17 从免费档下线，付费档可能仍可用。
 
-> 🔒 **Claude Opus 4.5** was removed from the free tier on January 17, 2026. It may be available on paid tiers — check your IDE/CLI model list.
+| 模型 | 说明 |
+|------|------|
+| 🚀 **Claude Sonnet 4.5** | 综合性能最均衡。日常编码、写作、通用任务首选 |
+| ⚡ **Claude Haiku 4.5** | 极快。适合快问快答、轻量任务、长上下文 chat |
+| 📦 **Claude Sonnet 4** | 上一代 Sonnet，仍然稳定可用 |
+| 📦 **Claude 3.7 Sonnet** | 旧版本，向后兼容用 |
+| 💤 **GLM-5** | 智谱开源 MoE，744B / 40B active，长链条 agent 任务 |
+| 🐋 **DeepSeek-V3.2** | 685B / 37B active，编码 + 推理 |
+| 🧩 **MiniMax M2.5 / M2.1** | 230B / 10B active，多步规划 |
+| 🤖 **Qwen3-Coder-Next** | 阿里 80B / 3B active，编码专精 |
 
-🚀 **Claude Sonnet 4.5** — Balanced performance. Great for coding, writing, and general-purpose tasks.
-
-⚡ **Claude Haiku 4.5** — Lightning fast. Perfect for quick responses, simple tasks, and chat.
-
-📦 **Claude Sonnet 4** — Previous generation. Still powerful and reliable for most use cases.
-
-📦 **Claude 3.7 Sonnet** — Legacy model. Available for backward compatibility.
-
-💤 **GLM-5** — Open MoE model (744B params, 40B active). Advanced model for complex systems engineering and long-horizon agentic tasks.
-
-🐋 **DeepSeek-V3.2** — Open MoE model (685B params, 37B active). Balanced performance for coding, reasoning, and general tasks.
-
-🧩 **MiniMax M2.5** — Open MoE model (230B params, 10B active). Enhanced version with improved reasoning and task handling.
-
-🧩 **MiniMax M2.1** — Open MoE model (230B params, 10B active). Great for complex tasks, planning, and multi-step workflows.
-
-🤖 **Qwen3-Coder-Next** — Open MoE model (80B params, 3B active). Coding-focused. Excellent for development and large projects.
-
-> 💡 **Smart Model Resolution:** Use any model name format — `claude-sonnet-4-5`, `claude-sonnet-4.5`, or even versioned names like `claude-sonnet-4-5-20250929`. The gateway normalizes them automatically.
+> 💡 **模型名自动识别**：`claude-sonnet-4-5` / `claude-sonnet-4.5` / `claude-sonnet-4-5-20250929` 写哪种都行，网关会归一化。
 
 ---
 
-## ✨ Features
+## ✨ 功能特性
 
-| Feature | Description |
-|---------|-------------|
-| 🔌 **OpenAI-compatible API** | Works with any OpenAI-compatible tool |
-| 🔌 **Anthropic-compatible API** | Native `/v1/messages` endpoint |
-| 🔀 **Multi-Account Support** | Intelligent failover between multiple accounts |
-| 🌐 **VPN/Proxy Support** | HTTP/SOCKS5 proxy for restricted networks |
-| 🧠 **Extended Thinking** | Reasoning is exclusive to our project |
-| 👁️ **Vision Support** | Send images to model |
-| 🔍 **Web Search** | Search the web for current information |
-| 🛠️ **Tool Calling** | Supports function calling |
-| 💬 **Full message history** | Passes complete conversation context |
-| 📡 **Streaming** | Full SSE streaming support |
-| 🔄 **Retry Logic** | Automatic retries on errors (403, 429, 5xx) |
-| 📋 **Extended model list** | Including versioned models |
-| 🔐 **Smart token management** | Automatic refresh before expiration |
+| 功能 | 说明 |
+|------|------|
+| 🔌 OpenAI 兼容 API | `/v1/chat/completions` + `/v1/models`，配 OpenAI SDK / LangChain / Cursor / Cline |
+| 🔌 Anthropic 兼容 API | `/v1/messages` + `/v1/messages/count_tokens`，配 Claude Code / Anthropic SDK / OpenCode |
+| 📡 完整 SSE 流式 | 流式 + 非流式都覆盖；首字节超时 15s 自动重试 |
+| 🛠 工具调用 | function calling + JSON Schema 自动清理（兼容 Kiro 字段限制） |
+| 🧠 扩展思考 | `reasoning_effort` / `thinking` 参数，支持 `<thinking>` 块跨 chunk 解析 |
+| 👁 视觉输入 | 直接发图片给模型 |
+| 🔍 web_search | 内置 MCP 工具 |
+| 💾 Prompt Caching | 稳定的 conversation_id 哈希 + 缓存命中率转发 |
+| 🌐 VPN / 代理支持 | HTTP / SOCKS5（**国内用户基本必备**，见下方） |
+| 🔐 多种认证 | Kiro Desktop JSON / refresh token / kiro-cli SQLite / AWS SSO |
+| 🔄 自动重试 | 403 自刷 token、429/5xx 指数退避 |
+| 💪 优雅关闭 | SIGTERM 等 in-flight 请求结束再退出 |
+| 🪶 资源占用低 | Rust 二进制，Docker 镜像 ~80MB，运行内存 < 64MB |
 
 ---
 
-## 🚀 Quick Start
+## 🚀 快速开始
 
-**Choose your deployment method:**
-- 🦀 **Native Rust** - Single static binary, lowest overhead
-- 🐳 **Docker** - Isolated environment, easy deployment → [jump to Docker](#-docker-deployment)
+> 国内访问 AWS 不稳定？直接跳到 [中国大陆网络](#-中国大陆网络)。
 
-### Prerequisites
+### 前置要求
 
-- Rust 1.75+ (`rustup install stable`)
-- One of the following:
-  - [Kiro IDE](https://kiro.dev/) with logged in account, OR
-  - [Kiro CLI](https://kiro.dev/cli/) with AWS SSO (AWS IAM Identity Center, OIDC) - free Builder ID or corporate account
+- **Rust 1.75+**（[安装 rustup](https://rustup.rs/)），或者直接用 Docker
+- 以下任一登录态：
+  - [Kiro IDE](https://kiro.dev/) 已登录账号
+  - [Kiro CLI](https://kiro.dev/cli/) 已 `kiro-cli login`
+  - 手上有 Kiro 的 refresh token
 
-### Installation
+### 三种部署方式选一
+
+#### 方式 1：原生二进制（最快、最轻）
 
 ```bash
-# Clone the repository (requires Git)
 git clone https://github.com/Jwadow/kiro-gateway.git
 cd kiro-gateway
 
-# Or download ZIP: Code → Download ZIP → extract → open kiro-gateway folder
-
-# Configure (see Configuration section)
 cp .env.example .env
-# Edit .env with your credentials
+# 用编辑器填好 PROXY_API_KEY 和任一种凭证
 
-# Build the release binary
 cargo build --release
-
-# Start the server (reads .env automatically)
 ./target/release/kiro-gateway
 
-# Or with custom port (if 8000 is busy)
+# 换端口
 PORT=9000 ./target/release/kiro-gateway
 ```
 
-The server will be available at `http://localhost:8000`
+#### 方式 2：Docker Compose（推荐生产）
+
+```bash
+git clone https://github.com/Jwadow/kiro-gateway.git
+cd kiro-gateway
+cp .env.example .env
+# 填好凭证
+
+docker-compose up -d
+docker-compose logs -f
+curl http://localhost:8000/health
+```
+
+#### 方式 3：Docker Run（已发布镜像）
+
+```bash
+docker run -d -p 8000:8000 \
+  -e PROXY_API_KEY="your-secret" \
+  -e REFRESH_TOKEN="your-refresh-token" \
+  --name kiro-gateway \
+  ghcr.io/jwadow/kiro-gateway:latest
+```
+
+启动后默认监听 `http://localhost:8000`。
 
 ---
 
-## ⚙️ Configuration
+## ⚙️ 配置
 
-> 💡 **Advanced users:** Looking for multi-account support? See [Account System](#-account-system-advanced) below.
+四种认证方式按需选一种，全在 `.env` 里。完整配置项见 [.env.example](./.env.example)。
 
-### Option 1: JSON Credentials File (Kiro IDE / Enterprise)
-
-Specify the path to the credentials file:
-
-Works with:
-- **Kiro IDE** (standard) - for personal accounts
-- **Enterprise** - for corporate accounts with SSO
+### 选项 1 · Kiro IDE / Enterprise（JSON 凭证文件）
 
 ```env
 KIRO_CREDS_FILE="~/.aws/sso/cache/kiro-auth-token.json"
-
-# Password to protect YOUR proxy server (make up any secure string)
-# You'll use this as api_key when connecting to your gateway
 PROXY_API_KEY="my-super-secret-password-123"
 ```
 
-<details>
-<summary>📄 JSON file format</summary>
+JSON 内容（IDE 登录后会自动生成在该路径）：
 
 ```json
 {
   "accessToken": "eyJ...",
   "refreshToken": "eyJ...",
-  "expiresAt": "2025-01-12T23:00:00.000Z",
+  "expiresAt": "2026-12-31T23:00:00.000Z",
   "profileArn": "arn:aws:codewhisperer:us-east-1:...",
-  "region": "us-east-1",
-  "clientIdHash": "abc123..."  // Optional: for corporate SSO setups
+  "region": "us-east-1"
 }
 ```
 
-> **Note:** If you have two JSON files in `~/.aws/sso/cache/` (e.g., `kiro-auth-token.json` and a file with a hash name), use `kiro-auth-token.json` in `KIRO_CREDS_FILE`. The gateway will automatically load the other file.
+适用于 **Kiro IDE 标准账号** 和 **企业 SSO 账号**。Token 刷新后会自动写回 JSON 文件，进程重启不丢失。
 
-</details>
-
-### Option 2: Environment Variables (.env file)
-
-Create a `.env` file in the project root:
+### 选项 2 · Refresh Token 直填（最简单）
 
 ```env
-# Required
-REFRESH_TOKEN="your_kiro_refresh_token"
-
-# Password to protect YOUR proxy server (make up any secure string)
+REFRESH_TOKEN="你的 refresh token"
 PROXY_API_KEY="my-super-secret-password-123"
 
-# Optional
+# 可选
 PROFILE_ARN="arn:aws:codewhisperer:us-east-1:..."
 KIRO_REGION="us-east-1"
 ```
 
-### Option 3: AWS SSO Credentials (kiro-cli / Enterprise)
-
-If you use `kiro-cli` or Kiro IDE with AWS SSO (AWS IAM Identity Center), the gateway will automatically detect and use the appropriate authentication.
-
-Works with both free Builder ID accounts and corporate accounts.
+### 选项 3 · AWS SSO（kiro-cli / Builder ID / 企业 SSO）
 
 ```env
 KIRO_CREDS_FILE="~/.aws/sso/cache/your-sso-cache-file.json"
-
-# Password to protect YOUR proxy server
 PROXY_API_KEY="my-super-secret-password-123"
-
-# Note: PROFILE_ARN is NOT needed for AWS SSO (Builder ID and corporate accounts)
-# The gateway will work without it
 ```
 
-<details>
-<summary>📄 AWS SSO JSON file format</summary>
-
-AWS SSO credentials files (from `~/.aws/sso/cache/`) contain:
+JSON 比选项 1 多了 `clientId` 和 `clientSecret`，网关自动识别走 OIDC refresh：
 
 ```json
 {
   "accessToken": "eyJ...",
   "refreshToken": "eyJ...",
-  "expiresAt": "2025-01-12T23:00:00.000Z",
+  "expiresAt": "2026-12-31T23:00:00.000Z",
   "region": "us-east-1",
   "clientId": "...",
   "clientSecret": "..."
 }
 ```
 
-**Note:** AWS SSO (Builder ID and corporate accounts) users do NOT need `profileArn`. The gateway will work without it (if specified, it will be ignored).
+> AWS SSO 用户**不需要** `PROFILE_ARN`，填了也会被忽略。
 
-</details>
-
-<details>
-<summary>🔍 How it works</summary>
-
-The gateway automatically detects the authentication type based on the credentials file:
-
-- **Kiro Desktop Auth** (default): Used when `clientId` and `clientSecret` are NOT present
-  - Endpoint: `https://prod.{region}.auth.desktop.kiro.dev/refreshToken`
-  
-- **AWS SSO (OIDC)**: Used when `clientId` and `clientSecret` ARE present
-  - Endpoint: `https://oidc.{region}.amazonaws.com/token`
-
-No additional configuration is needed — just point to your credentials file!
-
-</details>
-
-### Option 4: kiro-cli SQLite Database
-
-If you use `kiro-cli` and prefer to use its SQLite database directly:
+### 选项 4 · kiro-cli SQLite
 
 ```env
 KIRO_CLI_DB_FILE="~/.local/share/kiro-cli/data.sqlite3"
-
-# Password to protect YOUR proxy server
 PROXY_API_KEY="my-super-secret-password-123"
-
-# Note: PROFILE_ARN is NOT needed for AWS SSO (Builder ID and corporate accounts)
-# The gateway will work without it
 ```
 
-<details>
-<summary>📄 Database locations</summary>
-
-| CLI Tool | Database Path |
-|----------|---------------|
+| CLI 工具 | 数据库路径 |
+|---------|-----------|
 | kiro-cli | `~/.local/share/kiro-cli/data.sqlite3` |
 | amazon-q-developer-cli | `~/.local/share/amazon-q/data.sqlite3` |
 
-The gateway reads credentials from the `auth_kv` table which stores:
-- `kirocli:odic:token` or `codewhisperer:odic:token` — access token, refresh token, expiration
-- `kirocli:odic:device-registration` or `codewhisperer:odic:device-registration` — client ID and secret
+读 `auth_kv` 表里的 `kirocli:odic:token` / `codewhisperer:odic:token`，自动从 `kirocli:odic:device-registration` 拉 client 信息。Token 刷新会原路写回 SQLite。
 
-Both key formats are supported for compatibility with different kiro-cli versions.
+### 拿凭证
 
-</details>
-
-### Getting Credentials
-
-**For Kiro IDE users:**
-- Log in to Kiro IDE and use Option 1 above (JSON credentials file)
-- The credentials file is created automatically after login
-
-**For Kiro CLI users:**
-- Log in with `kiro-cli login` and use Option 3 or Option 4 above
-- No manual token extraction needed!
-
-<details>
-<summary>🔧 Advanced: Manual token extraction</summary>
-
-If you need to manually extract the refresh token (e.g., for debugging), you can intercept Kiro IDE traffic:
-- Look for requests to: `prod.us-east-1.auth.desktop.kiro.dev/refreshToken`
-
-</details>
+- **Kiro IDE 用户**：登录后 `~/.aws/sso/cache/kiro-auth-token.json` 自动出现，用选项 1 即可
+- **Kiro CLI 用户**：`kiro-cli login` 后用选项 3 或 4，**不需要** 手动抠 token
+- **手抠 refresh token**（调试场景）：抓包 `prod.us-east-1.auth.desktop.kiro.dev/refreshToken` 的请求体
 
 ---
 
-## 🔀 Account System (Advanced)
+## 🌐 中国大陆网络
 
-Account System is a way to manage multiple Kiro accounts with automatic failover. In the future, this system will replace `.env` file for credential configuration, but currently it's optional and intended for those who want to use multiple accounts.
+> **国内访问 AWS 端点（`us-east-1.amazonaws.com`、`prod.us-east-1.auth.desktop.kiro.dev`）经常不稳定。如果你在国内、企业内网、或公司有强制代理策略，必须配置 `VPN_PROXY_URL`。**
 
-### Why You Need This
+### 配置
 
-If you have multiple Kiro accounts, the gateway can automatically switch between them when account is temporarily unavailable.
-
-The system works with a single account too — just without switching.
-
-### How to Enable
-
-Add to your `.env`:
+把代理地址写进 `.env`：
 
 ```env
-ACCOUNT_SYSTEM=true
-```
-
-**What happens:**
-- On first startup, your credentials from `.env` are automatically migrated to `credentials.json` (one-time)
-- After that, all account and region settings from `.env` are ignored
-- Account management only through `credentials.json`
-
-<details>
-<summary>📄 Configuration Examples</summary>
-
-**Single account:**
-```json
-[
-  {
-    "type": "json",
-    "path": "~/.aws/sso/cache/kiro-auth-token.json"
-  }
-]
-```
-
-**Multiple accounts:**
-```json
-[
-  {
-    "type": "json",
-    "path": "~/.aws/sso/cache/kiro-auth-token.json"
-  },
-  {
-    "type": "sqlite",
-    "path": "~/.local/share/kiro-cli/data.sqlite3"
-  },
-  {
-    "type": "refresh_token",
-    "refresh_token": "eyJhbGc...",
-    "profile_arn": "arn:aws:codewhisperer:us-east-1:..."
-  }
-]
-```
-
-**Folder with files:**
-```json
-[
-  {
-    "type": "json",
-    "path": "C:\\MyAccs\\kiro67"
-  }
-]
-```
-
-The gateway will scan all files in the folder and add them as separate accounts.
-
-</details>
-
-### How Failover Works
-
-When one account returns an error (429 rate limit, 402 quota exceeded), the gateway automatically tries the next account from the list. If an account fails several times in a row, the gateway temporarily stops using it and periodically checks if it has recovered.
-
-For a single account, failover doesn't work — you get the original error from Kiro API.
-
-For complete configuration examples (including per-account region settings), see [`credentials.json.example`](credentials.json.example).
-
----
-
-## 🐳 Docker Deployment
-
-> **Docker-based deployment.** Prefer native Python? See [Quick Start](#-quick-start) above.
-
-### Quick Start
-
-```bash
-# 1. Clone and configure
-git clone https://github.com/Jwadow/kiro-gateway.git
-cd kiro-gateway
-cp .env.example .env
-# Edit .env with your credentials
-
-# 2. Run with docker-compose
-docker-compose up -d
-
-# 3. Check status
-docker-compose logs -f
-curl http://localhost:8000/health
-```
-
-### Docker Run (Without Compose)
-
-<details>
-<summary>🔹 Using Environment Variables</summary>
-
-```bash
-docker run -d \
-  -p 8000:8000 \
-  -e PROXY_API_KEY="my-super-secret-password-123" \
-  -e REFRESH_TOKEN="your_refresh_token" \
-  --name kiro-gateway \
-  ghcr.io/jwadow/kiro-gateway:latest
-```
-
-</details>
-
-<details>
-<summary>🔹 Using Credentials File</summary>
-
-**Linux/macOS:**
-```bash
-docker run -d \
-  -p 8000:8000 \
-  -v ~/.aws/sso/cache:/home/kiro/.aws/sso/cache:ro \
-  -e KIRO_CREDS_FILE=/home/kiro/.aws/sso/cache/kiro-auth-token.json \
-  -e PROXY_API_KEY="my-super-secret-password-123" \
-  --name kiro-gateway \
-  ghcr.io/jwadow/kiro-gateway:latest
-```
-
-**Windows (PowerShell):**
-```powershell
-docker run -d `
-  -p 8000:8000 `
-  -v ${HOME}/.aws/sso/cache:/home/kiro/.aws/sso/cache:ro `
-  -e KIRO_CREDS_FILE=/home/kiro/.aws/sso/cache/kiro-auth-token.json `
-  -e PROXY_API_KEY="my-super-secret-password-123" `
-  --name kiro-gateway `
-  ghcr.io/jwadow/kiro-gateway:latest
-```
-
-</details>
-
-<details>
-<summary>🔹 Using .env File</summary>
-
-```bash
-docker run -d -p 8000:8000 --env-file .env --name kiro-gateway ghcr.io/jwadow/kiro-gateway:latest
-```
-
-</details>
-
-### Docker Compose Configuration
-
-Edit `docker-compose.yml` and uncomment volume mounts for your OS:
-
-```yaml
-volumes:
-  # Kiro IDE credentials (choose your OS)
-  - ~/.aws/sso/cache:/home/kiro/.aws/sso/cache:ro              # Linux/macOS
-  # - ${USERPROFILE}/.aws/sso/cache:/home/kiro/.aws/sso/cache:ro  # Windows
-  
-  # kiro-cli database (choose your OS)
-  - ~/.local/share/kiro-cli:/home/kiro/.local/share/kiro-cli  # Linux/macOS
-  # - ${USERPROFILE}/.local/share/kiro-cli:/home/kiro/.local/share/kiro-cli  # Windows
-  
-  # Debug logs (optional)
-  - ./debug_logs:/app/debug_logs
-```
-
-### Management Commands
-
-```bash
-docker-compose logs -f      # View logs
-docker-compose restart      # Restart
-docker-compose down         # Stop
-docker-compose pull && docker-compose up -d  # Update
-```
-
-<details>
-<summary>🔧 Building from Source</summary>
-
-```bash
-docker build -t kiro-gateway .
-docker run -d -p 8000:8000 --env-file .env kiro-gateway
-```
-
-</details>
-
----
-
-## 🌐 VPN/Proxy Support
-
-**For users in China, corporate networks, or regions with connectivity issues to AWS services.**
-
-The gateway supports routing all Kiro API requests through a VPN or proxy server. This is essential if you experience connection problems to AWS endpoints or need to use a corporate proxy.
-
-### Configuration
-
-Add to your `.env` file:
-
-```env
-# HTTP proxy
+# Clash / Mihomo / Sing-box 等本地代理（最常见）
 VPN_PROXY_URL=http://127.0.0.1:7890
 
-# SOCKS5 proxy
+# Shadowsocks / V2Ray SOCKS5
 VPN_PROXY_URL=socks5://127.0.0.1:1080
 
-# With authentication (corporate proxies)
+# 公司代理（带认证）
 VPN_PROXY_URL=http://username:password@proxy.company.com:8080
 
-# Without protocol (defaults to http://)
+# 不写协议默认 http://
 VPN_PROXY_URL=192.168.1.100:8080
 ```
 
-### Supported Protocols
+### 支持
 
-- ✅ **HTTP** — Standard proxy protocol
-- ✅ **HTTPS** — Secure proxy connections
-- ✅ **SOCKS5** — Advanced proxy protocol (common in VPN software)
-- ✅ **Authentication** — Username/password embedded in URL
+- ✅ HTTP / HTTPS / SOCKS5
+- ✅ URL 内嵌 username:password 认证
+- ✅ Token 刷新 + 上游 API 调用都走代理
 
-### When You Need This
+### 选哪个代理客户端
 
-| Situation | Solution |
-|-----------|----------|
-| Connection timeouts to AWS | Use VPN/proxy to route traffic |
-| Corporate network restrictions | Configure your company's proxy |
-| Regional connectivity issues | Use a VPN service with proxy support |
-| Privacy requirements | Route through your own proxy server |
+国内常见的本地代理（按市占率）：
 
-### Popular VPN Software with Proxy Support
+| 客户端 | 默认端口 | 协议 |
+|-------|---------|------|
+| Clash / Clash Verge / Mihomo | 7890 | HTTP / SOCKS5 |
+| Sing-box | 自配 | HTTP / SOCKS5 |
+| V2Ray / V2RayN | 自配 | SOCKS5 / HTTP |
+| Shadowsocks | 1080 | SOCKS5 |
+| 公司 VPN | 问 IT | HTTP / SOCKS5 |
 
-Most VPN clients provide a local proxy server you can use:
-- **Sing-box** — Modern VPN client with HTTP/SOCKS5 proxy
-- **Clash** — Usually runs on `http://127.0.0.1:7890`
-- **V2Ray** — Configurable SOCKS5/HTTP proxy
-- **Shadowsocks** — SOCKS5 proxy support
-- **Corporate VPN** — Check your IT department for proxy settings
-
-Leave `VPN_PROXY_URL` empty (default) if you don't need proxy support.
+不需要代理就把 `VPN_PROXY_URL` 留空（默认）。
 
 ---
 
-## 📡 API Reference
+## 📡 API 端点
 
-### Endpoints
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/` | GET | 健康检查 |
+| `/health` | GET | 详细健康检查 |
+| `/v1/models` | GET | 列出当前账号可用模型 |
+| `/v1/chat/completions` | POST | OpenAI 兼容 chat completions |
+| `/v1/messages` | POST | Anthropic 兼容 messages |
+| `/v1/messages/count_tokens` | POST | Anthropic token 估算 |
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/` | GET | Health check |
-| `/health` | GET | Detailed health check |
-| `/v1/models` | GET | List available models |
-| `/v1/chat/completions` | POST | OpenAI Chat Completions API |
-| `/v1/messages` | POST | Anthropic Messages API |
+鉴权：
+- OpenAI 路径：`Authorization: Bearer <PROXY_API_KEY>`
+- Anthropic 路径：`x-api-key: <PROXY_API_KEY>`（也支持 Bearer）
 
 ---
 
-## 💡 Usage Examples
-
-### OpenAI API
+## 💡 使用示例
 
 <details>
-<summary>🔹 Simple cURL Request</summary>
+<summary><b>OpenAI · cURL · 流式</b></summary>
 
 ```bash
 curl http://localhost:8000/v1/chat/completions \
@@ -535,339 +269,228 @@ curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "claude-sonnet-4-5",
-    "messages": [{"role": "user", "content": "Hello!"}],
+    "messages": [{"role": "user", "content": "你好"}],
     "stream": true
   }'
 ```
-
-> **Note:** Replace `my-super-secret-password-123` with the `PROXY_API_KEY` you set in your `.env` file.
-
 </details>
 
 <details>
-<summary>🔹 Streaming Request</summary>
-
-```bash
-curl http://localhost:8000/v1/chat/completions \
-  -H "Authorization: Bearer my-super-secret-password-123" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "claude-sonnet-4-5",
-    "messages": [
-      {"role": "system", "content": "You are a helpful assistant."},
-      {"role": "user", "content": "What is 2+2?"}
-    ],
-    "stream": true
-  }'
-```
-
-</details>
-
-<details>
-<summary>🛠️ With Tool Calling</summary>
-
-```bash
-curl http://localhost:8000/v1/chat/completions \
-  -H "Authorization: Bearer my-super-secret-password-123" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "claude-sonnet-4-5",
-    "messages": [{"role": "user", "content": "What is the weather in London?"}],
-    "tools": [{
-      "type": "function",
-      "function": {
-        "name": "get_weather",
-        "description": "Get weather for a location",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "location": {"type": "string", "description": "City name"}
-          },
-          "required": ["location"]
-        }
-      }
-    }]
-  }'
-```
-
-</details>
-
-<details>
-<summary>🐍 Python OpenAI SDK</summary>
+<summary><b>OpenAI · Python SDK</b></summary>
 
 ```python
 from openai import OpenAI
 
 client = OpenAI(
     base_url="http://localhost:8000/v1",
-    api_key="my-super-secret-password-123"  # Your PROXY_API_KEY from .env
+    api_key="my-super-secret-password-123",
 )
 
 response = client.chat.completions.create(
     model="claude-sonnet-4-5",
-    messages=[
-        {"role": "system", "content": "You are a helpful assistant."},
-        {"role": "user", "content": "Hello!"}
-    ],
-    stream=True
+    messages=[{"role": "user", "content": "用 Rust 写一个快排"}],
+    stream=True,
 )
 
 for chunk in response:
     if chunk.choices[0].delta.content:
         print(chunk.choices[0].delta.content, end="")
 ```
-
 </details>
 
 <details>
-<summary>🦜 LangChain</summary>
+<summary><b>OpenAI · 工具调用</b></summary>
+
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer my-super-secret-password-123" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "claude-sonnet-4-5",
+    "messages": [{"role": "user", "content": "上海天气"}],
+    "tools": [{
+      "type": "function",
+      "function": {
+        "name": "get_weather",
+        "description": "查询城市天气",
+        "parameters": {
+          "type": "object",
+          "properties": {"city": {"type": "string"}},
+          "required": ["city"]
+        }
+      }
+    }]
+  }'
+```
+</details>
+
+<details>
+<summary><b>Anthropic · cURL</b></summary>
+
+```bash
+curl http://localhost:8000/v1/messages \
+  -H "x-api-key: my-super-secret-password-123" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "claude-sonnet-4-5",
+    "max_tokens": 1024,
+    "system": "你是一个有帮助的助手",
+    "messages": [{"role": "user", "content": "你好"}]
+  }'
+```
+</details>
+
+<details>
+<summary><b>Anthropic · Python SDK · 流式</b></summary>
+
+```python
+import anthropic
+
+client = anthropic.Anthropic(
+    api_key="my-super-secret-password-123",
+    base_url="http://localhost:8000",
+)
+
+with client.messages.stream(
+    model="claude-sonnet-4-5",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "用 Rust 实现 LRU 缓存"}],
+) as stream:
+    for text in stream.text_stream:
+        print(text, end="", flush=True)
+```
+</details>
+
+<details>
+<summary><b>LangChain</b></summary>
 
 ```python
 from langchain_openai import ChatOpenAI
 
 llm = ChatOpenAI(
     base_url="http://localhost:8000/v1",
-    api_key="my-super-secret-password-123",  # Your PROXY_API_KEY from .env
-    model="claude-sonnet-4-5"
-)
-
-response = llm.invoke("Hello, how are you?")
-print(response.content)
-```
-
-</details>
-
-### Anthropic API
-
-<details>
-<summary>🔹 Simple cURL Request</summary>
-
-```bash
-curl http://localhost:8000/v1/messages \
-  -H "x-api-key: my-super-secret-password-123" \
-  -H "anthropic-version: 2023-06-01" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "claude-sonnet-4-5",
-    "max_tokens": 1024,
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'
-```
-
-> **Note:** Anthropic API uses `x-api-key` header instead of `Authorization: Bearer`. Both are supported.
-
-</details>
-
-<details>
-<summary>🔹 With System Prompt</summary>
-
-```bash
-curl http://localhost:8000/v1/messages \
-  -H "x-api-key: my-super-secret-password-123" \
-  -H "anthropic-version: 2023-06-01" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "claude-sonnet-4-5",
-    "max_tokens": 1024,
-    "system": "You are a helpful assistant.",
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'
-```
-
-> **Note:** In Anthropic API, `system` is a separate field, not a message.
-
-</details>
-
-<details>
-<summary>📡 Streaming</summary>
-
-```bash
-curl http://localhost:8000/v1/messages \
-  -H "x-api-key: my-super-secret-password-123" \
-  -H "anthropic-version: 2023-06-01" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "claude-sonnet-4-5",
-    "max_tokens": 1024,
-    "stream": true,
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'
-```
-
-</details>
-
-<details>
-<summary>🐍 Python Anthropic SDK</summary>
-
-```python
-import anthropic
-
-client = anthropic.Anthropic(
-    api_key="my-super-secret-password-123",  # Your PROXY_API_KEY from .env
-    base_url="http://localhost:8000"
-)
-
-# Non-streaming
-response = client.messages.create(
+    api_key="my-super-secret-password-123",
     model="claude-sonnet-4-5",
-    max_tokens=1024,
-    messages=[{"role": "user", "content": "Hello!"}]
 )
-print(response.content[0].text)
-
-# Streaming
-with client.messages.stream(
-    model="claude-sonnet-4-5",
-    max_tokens=1024,
-    messages=[{"role": "user", "content": "Hello!"}]
-) as stream:
-    for text in stream.text_stream:
-        print(text, end="", flush=True)
+print(llm.invoke("hello").content)
 ```
-
 </details>
+
+更详细的客户端配置（Cursor、Cline、Claude Code、OpenCode 等）见 [使用指南](./docs/使用者/使用指南.md)。
 
 ---
 
-## 🔧 Debugging
+## 🔧 调试与故障排查
 
-Debug logging is **disabled by default**. To enable, add to your `.env`:
+调试日志默认 **关闭**。要打开：
 
 ```env
-# Debug logging mode:
-# - off: disabled (default)
-# - errors: save logs only for failed requests (4xx, 5xx) - recommended for troubleshooting
-# - all: save logs for every request (overwrites on each request)
+# off    禁用（默认，生产环境）
+# errors 仅在 4xx / 5xx 时落盘 — 排错首选
+# all    每次请求都落盘（开发环境）
 DEBUG_MODE=errors
 ```
 
-### Debug Modes
+启用后日志写到 `debug_logs/`：
 
-| Mode | Description | Use Case |
-|------|-------------|----------|
-| `off` | Disabled (default) | Production |
-| `errors` | Save logs only for failed requests (4xx, 5xx) | **Recommended for troubleshooting** |
-| `all` | Save logs for every request | Development/debugging |
+| 文件 | 内容 |
+|------|------|
+| `request_body.json` | 客户端原始请求 |
+| `kiro_request_body.json` | 转换后发给 Kiro 的请求 |
+| `response_stream_raw.txt` | Kiro 上游原始响应 |
+| `response_stream_modified.txt` | 转换后发给客户端的响应 |
+| `app_logs.txt` | 该请求对应的应用日志 |
+| `error_info.json` | 出错时的详细信息 |
 
-### Debug Files
-
-When enabled, requests are logged to the `debug_logs/` folder:
-
-| File | Description |
-|------|-------------|
-| `request_body.json` | Incoming request from client (OpenAI format) |
-| `kiro_request_body.json` | Request sent to Kiro API |
-| `response_stream_raw.txt` | Raw stream from Kiro |
-| `response_stream_modified.txt` | Transformed stream (OpenAI format) |
-| `app_logs.txt` | Application logs for the request |
-| `error_info.json` | Error details (only on errors) |
+更多排错思路：[使用指南 · 故障排查](./docs/使用者/使用指南.md) · [交接文档 · 紧急排错指南](./docs/交接/Rust总交接.md)。
 
 ---
 
-## 🔧 Troubleshooting
+## ✅ 验证
 
-### Connection Issues
+所有命令都在仓库根目录跑：
 
-**Error: "Name or service not known" or DNS resolution failed**
+```bash
+cargo fmt --all -- --check
+cargo clippy --bin kiro-gateway --all-targets -- -D warnings
+cargo test --bin kiro-gateway        # 期望:126 passed
+cargo build --release                # 0 warnings
 
-The Q API endpoint may not be publicly resolvable in your region. Use a VPN or proxy:
-
-```env
-VPN_PROXY_URL=http://127.0.0.1:7890
-```
-
-See [VPN/Proxy Support](#-vpnproxy-support) for details.
-
----
-
-**Error: "503 Service Unavailable" through proxy**
-
-The Q API endpoint exists in specific regions only. Try a different region:
-
-```env
-KIRO_API_REGION="eu-central-1"  # or us-east-1
-```
-
-Commonly reachable regions: `us-east-1`, `eu-central-1`
-
----
-
-**OIDC works but Q API fails**
-
-Your SSO region may differ from the Q API region. The gateway auto-detects this from credentials, but you can override:
-
-```env
-KIRO_API_REGION="eu-central-1"
+# Docker
+docker build -t kiro-gateway .
+docker run -d --name k -p 8000:8000 \
+  -e PROXY_API_KEY=test -e REFRESH_TOKEN=dummy kiro-gateway
+curl -sf http://localhost:8000/health && echo OK
+docker rm -f k
 ```
 
 ---
 
-## 📜 License
+## 📚 文档
 
-This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+完整文档按角色组织在 [docs/](./docs/README.md)：
 
-This means:
-- ✅ You can use, modify, and distribute this software
-- ✅ You can use it for commercial purposes
-- ⚠️ **You must disclose source code** when you distribute the software
-- ⚠️ **Network use is distribution** — if you run a modified version on a server and let others interact with it, you must make the source code available to them
-- ⚠️ Modifications must be released under the same license
-
-See the [LICENSE](LICENSE) file for the full license text.
-
-### Why AGPL-3.0?
-
-AGPL-3.0 ensures that improvements to this software benefit the entire community. If you modify this gateway and deploy it as a service, you must share your improvements with your users.
-
-### Contributor License Agreement (CLA)
-
-By submitting a contribution to this project, you agree to the terms of our [Contributor License Agreement (CLA)](CLA.md). This ensures that:
-- You have the right to submit the contribution
-- You grant the maintainer rights to use and relicense your contribution
-- The project remains legally protected
+- 📖 **使用者** → [docs/使用者/](./docs/使用者/)（快速上手、使用指南、客户端兼容性）
+- 🛠 **开发者** → [docs/开发者/](./docs/开发者/)（架构、协议、设计、Rust 重写思路）
+- 🔁 **接手维护** → [docs/交接/](./docs/交接/)（总交接、最近会话变更、技术债）
 
 ---
 
-## 💖 Support the Project
+## 🤝 贡献
 
-<div align="center">
+欢迎 PR。开始之前请阅读：
 
-<img src="https://raw.githubusercontent.com/Tarikul-Islam-Anik/Animated-Fluent-Emojis/master/Emojis/Smilies/Smiling%20Face%20with%20Hearts.png" alt="Love" width="80" />
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — 流程、代码规范、PR 标准
+- [AGENTS.md](./AGENTS.md) — AI 助手 / 开发者协作指南
+- [CLA.md](./CLA.md) — 贡献者许可协议（提 PR 即视为同意）
 
-**If this project saved you time or money, consider supporting it!**
+工作流：
 
-Every contribution helps keep this project alive and growing
+```bash
+git checkout -b feat/your-feature
+cargo test --bin kiro-gateway
+cargo clippy --bin kiro-gateway --all-targets -- -D warnings
+cargo fmt --all
+git commit -m "feat(scope): 描述"
+git push origin feat/your-feature
+# 然后开 PR
+```
 
-<br>
-
-### 🤑 Donate
-
-[**☕ One-time Support**](https://app.lava.top/products/b4e34d12-3b6b-49b7-be50-50b6a20ed262/f3ea941f-de73-4ad1-bbb6-f82042ef8132)
-
-<br>
-
-### 🪙 Or send crypto
-
-| Currency | Network | Address |
-|:--------:|:-------:|:--------|
-| **USDT** | TRC20 | `TSVtgRc9pkC1UgcbVeijBHjFmpkYHDRu26` |
-| **BTC** | Bitcoin | `12GZqxqpcBsqJ4Vf1YreLqwoMGvzBPgJq6` |
-| **ETH** | Ethereum | `0xc86eab3bba3bbaf4eb5b5fff8586f1460f1fd395` |
-| **SOL** | Solana | `9amykF7KibZmdaw66a1oqYJyi75fRqgdsqnG66AK3jvh` |
-| **TON** | TON | `UQBVh8T1H3GI7gd7b-_PPNnxHYYxptrcCVf3qQk5v41h3QTM` |
-
-</div>
+CI 强制 `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test`。
 
 ---
 
-## ⚠️ Disclaimer
+## 📜 许可证
 
-This project is not affiliated with, endorsed by, or sponsored by Amazon Web Services (AWS), Anthropic, or Kiro IDE. Use at your own risk and in compliance with the terms of service of the underlying APIs.
+**[GNU AGPL-3.0](./LICENSE)**
+
+- ✅ 个人和商业使用
+- ✅ 修改、分发
+- ⚠️ 分发或网络部署时必须开放修改后的源代码
+- ⚠️ 修改版本必须沿用 AGPL-3.0
+
+为什么是 AGPL？因为如果你把改过的网关挂在公网给别人用，社区也希望从你的改进里受益。
 
 ---
 
-<div align="center">
+## 💖 支持作者
 
-**[⬆ Back to Top](#-kiro-gateway)**
+如果这个项目省了你的时间或预算，可以支持下原作者 [@Jwadow](https://github.com/jwadow)：
 
-</div>
+- ☕ [一次性赞助](https://app.lava.top/products/b4e34d12-3b6b-49b7-be50-50b6a20ed262/f3ea941f-de73-4ad1-bbb6-f82042ef8132)
+- 🪙 加密货币
+
+| 币种 | 网络 | 地址 |
+|:----:|:----:|:-----|
+| USDT | TRC20 | `TSVtgRc9pkC1UgcbVeijBHjFmpkYHDRu26` |
+| BTC | Bitcoin | `12GZqxqpcBsqJ4Vf1YreLqwoMGvzBPgJq6` |
+| ETH | Ethereum | `0xc86eab3bba3bbaf4eb5b5fff8586f1460f1fd395` |
+| SOL | Solana | `9amykF7KibZmdaw66a1oqYJyi75fRqgdsqnG66AK3jvh` |
+| TON | TON | `UQBVh8T1H3GI7gd7b-_PPNnxHYYxptrcCVf3qQk5v41h3QTM` |
+
+---
+
+## ⚠️ 免责声明
+
+本项目与 Amazon Web Services (AWS)、Anthropic、Kiro IDE 均**无任何关联**，未经其认可或赞助。使用风险自担，请遵守上游 API 的服务条款。
