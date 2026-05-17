@@ -129,10 +129,22 @@ impl KiroHttpClient {
                 Ok(resp) => {
                     let status = resp.status();
                     if status.is_success() {
+                        metrics::counter!(
+                            crate::metrics::UPSTREAM_REQUESTS_TOTAL,
+                            "status_class" => "2xx",
+                            "mode" => "non_streaming",
+                        )
+                        .increment(1);
                         return Ok(resp);
                     }
                     match status {
                         StatusCode::FORBIDDEN => {
+                            metrics::counter!(
+                                crate::metrics::UPSTREAM_RETRIES_TOTAL,
+                                "reason" => "403",
+                                "mode" => "non_streaming",
+                            )
+                            .increment(1);
                             tracing::warn!(
                                 "Got 403, refreshing token (attempt {}/{})",
                                 attempt + 1,
@@ -143,6 +155,12 @@ impl KiroHttpClient {
                             continue;
                         }
                         StatusCode::TOO_MANY_REQUESTS => {
+                            metrics::counter!(
+                                crate::metrics::UPSTREAM_RETRIES_TOTAL,
+                                "reason" => "429",
+                                "mode" => "non_streaming",
+                            )
+                            .increment(1);
                             tracing::warn!(
                                 "Got 429, backing off (attempt {}/{})",
                                 attempt + 1,
@@ -152,6 +170,12 @@ impl KiroHttpClient {
                             continue;
                         }
                         s if s.is_server_error() => {
+                            metrics::counter!(
+                                crate::metrics::UPSTREAM_RETRIES_TOTAL,
+                                "reason" => "5xx",
+                                "mode" => "non_streaming",
+                            )
+                            .increment(1);
                             tracing::warn!(
                                 "Got {}, retrying (attempt {}/{})",
                                 s,
@@ -163,12 +187,25 @@ impl KiroHttpClient {
                         }
                         _ => {
                             let status_u16 = status.as_u16();
+                            let class = status_class(status_u16);
+                            metrics::counter!(
+                                crate::metrics::UPSTREAM_REQUESTS_TOTAL,
+                                "status_class" => class,
+                                "mode" => "non_streaming",
+                            )
+                            .increment(1);
                             let body = resp.text().await.unwrap_or_default();
                             return Err(crate::kiro_errors::enhance_kiro_error(status_u16, &body));
                         }
                     }
                 }
                 Err(e) if e.is_timeout() => {
+                    metrics::counter!(
+                        crate::metrics::UPSTREAM_RETRIES_TOTAL,
+                        "reason" => "timeout",
+                        "mode" => "non_streaming",
+                    )
+                    .increment(1);
                     tracing::warn!("Timeout (attempt {}/{}): {}", attempt + 1, MAX_RETRIES, e);
                     if attempt < MAX_RETRIES - 1 {
                         tokio::time::sleep(exponential_backoff(attempt)).await;
@@ -231,6 +268,12 @@ impl KiroHttpClient {
             let response = match send_result {
                 Ok(r) => r,
                 Err(e) if e.is_timeout() => {
+                    metrics::counter!(
+                        crate::metrics::UPSTREAM_RETRIES_TOTAL,
+                        "reason" => "timeout",
+                        "mode" => "streaming",
+                    )
+                    .increment(1);
                     tracing::warn!(
                         "Stream send timeout (attempt {}/{}): {}",
                         attempt + 1,
@@ -252,12 +295,29 @@ impl KiroHttpClient {
             let status = response.status();
             if !status.is_success() {
                 if status == StatusCode::FORBIDDEN {
+                    metrics::counter!(
+                        crate::metrics::UPSTREAM_RETRIES_TOTAL,
+                        "reason" => "403",
+                        "mode" => "streaming",
+                    )
+                    .increment(1);
                     tracing::warn!("Stream got 403, refreshing token");
                     let _ = self.auth_manager.get_valid_token().await;
                     tokio::time::sleep(exponential_backoff(attempt)).await;
                     continue;
                 }
                 if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+                    let reason = if status == StatusCode::TOO_MANY_REQUESTS {
+                        "429"
+                    } else {
+                        "5xx"
+                    };
+                    metrics::counter!(
+                        crate::metrics::UPSTREAM_RETRIES_TOTAL,
+                        "reason" => reason,
+                        "mode" => "streaming",
+                    )
+                    .increment(1);
                     tracing::warn!(
                         "Stream got {}, retrying (attempt {}/{})",
                         status,
@@ -267,6 +327,13 @@ impl KiroHttpClient {
                     tokio::time::sleep(exponential_backoff(attempt)).await;
                     continue;
                 }
+                let class = status_class(status.as_u16());
+                metrics::counter!(
+                    crate::metrics::UPSTREAM_REQUESTS_TOTAL,
+                    "status_class" => class,
+                    "mode" => "streaming",
+                )
+                .increment(1);
                 let body = response.text().await.unwrap_or_default();
                 return Err(Error::KiroApi {
                     status: status.as_u16(),
@@ -274,6 +341,12 @@ impl KiroHttpClient {
                 });
             }
 
+            metrics::counter!(
+                crate::metrics::UPSTREAM_REQUESTS_TOTAL,
+                "status_class" => "2xx",
+                "mode" => "streaming",
+            )
+            .increment(1);
             return Ok(response);
         }
 
@@ -300,6 +373,17 @@ fn exponential_backoff(attempt: u32) -> Duration {
     let base_ms = 1000u64;
     let delay = base_ms.saturating_mul(2u64.saturating_pow(attempt));
     Duration::from_millis(delay.min(10_000))
+}
+
+fn status_class(code: u16) -> &'static str {
+    match code {
+        100..=199 => "1xx",
+        200..=299 => "2xx",
+        300..=399 => "3xx",
+        400..=499 => "4xx",
+        500..=599 => "5xx",
+        _ => "other",
+    }
 }
 
 #[cfg(test)]

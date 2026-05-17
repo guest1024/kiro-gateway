@@ -247,6 +247,7 @@ VPN_PROXY_URL=192.168.1.100:8080
 |------|------|------|
 | `/` | GET | 健康检查 |
 | `/health` | GET | 详细健康检查 |
+| `/metrics` | GET | Prometheus 指标（不鉴权，可挂在内网监控） |
 | `/v1/models` | GET | 列出当前账号可用模型 |
 | `/v1/chat/completions` | POST | OpenAI 兼容 chat completions |
 | `/v1/messages` | POST | Anthropic 兼容 messages |
@@ -255,6 +256,7 @@ VPN_PROXY_URL=192.168.1.100:8080
 鉴权：
 - OpenAI 路径：`Authorization: Bearer <PROXY_API_KEY>`
 - Anthropic 路径：`x-api-key: <PROXY_API_KEY>`（也支持 Bearer）
+- `/health` 和 `/metrics` 不需要鉴权
 
 ---
 

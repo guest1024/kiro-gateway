@@ -46,6 +46,10 @@ chrono = { version = "0.4", features = ["serde"] }
 bytes = "1"
 async-stream = "0.3"
 
+# Metrics (Prometheus exposition + facade so we can swap to OTel later)
+metrics = "0.22"
+metrics-exporter-prometheus = { version = "0.13", default-features = false }
+
 [dev-dependencies]
 proptest = "1"
 tokio-test = "0.4"

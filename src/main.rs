@@ -9,6 +9,7 @@ mod error;
 mod http;
 mod kiro_errors;
 mod mcp_tools;
+mod metrics;
 mod model_resolver;
 mod models;
 mod network_errors;
@@ -20,11 +21,14 @@ mod truncation_state;
 mod utils;
 
 use axum::{
+    extract::MatchedPath,
     middleware,
+    response::IntoResponse,
     routing::{get, post},
     Router,
 };
 use std::sync::Arc;
+use std::time::Instant;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone)]
@@ -101,6 +105,8 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("Truncation recovery enabled");
     }
 
+    let _metrics_handle = metrics::init();
+
     let debug_logger_arc = Arc::new(debug_logger::DebugLogger::new(debug_mode));
 
     let state = AppState {
@@ -138,7 +144,9 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(routes::health::health_check))
         .route("/health", get(routes::health::health_check))
+        .route("/metrics", get(metrics_endpoint))
         .merge(api_routes)
+        .layer(middleware::from_fn(metrics_middleware))
         .layer(
             tower_http::cors::CorsLayer::new()
                 .allow_origin(tower_http::cors::Any)
@@ -162,6 +170,54 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!("Server stopped cleanly");
     Ok(())
+}
+
+async fn metrics_endpoint() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4",
+        )],
+        metrics::render(),
+    )
+}
+
+async fn metrics_middleware(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let started = Instant::now();
+    let response = next.run(req).await;
+    let elapsed = started.elapsed().as_secs_f64();
+    let status = response.status().as_u16();
+    let class = match status {
+        100..=199 => "1xx",
+        200..=299 => "2xx",
+        300..=399 => "3xx",
+        400..=499 => "4xx",
+        500..=599 => "5xx",
+        _ => "other",
+    };
+
+    ::metrics::counter!(
+        crate::metrics::HTTP_REQUESTS_TOTAL,
+        "route" => route.clone(),
+        "status_class" => class,
+    )
+    .increment(1);
+    ::metrics::histogram!(
+        crate::metrics::HTTP_REQUEST_DURATION,
+        "route" => route,
+    )
+    .record(elapsed);
+
+    response
 }
 
 /// Wait for Ctrl-C (SIGINT) or SIGTERM, whichever fires first.
