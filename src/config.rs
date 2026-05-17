@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
 pub struct Config {
     #[serde(default = "default_host")]
     pub host: String,
@@ -14,7 +15,9 @@ pub struct Config {
     
     #[serde(default = "default_region")]
     pub kiro_region: String,
-    
+
+    pub kiro_api_region: Option<String>,
+
     #[serde(default)]
     pub debug: bool,
     
@@ -33,6 +36,11 @@ pub struct Config {
 
     #[serde(default = "default_fake_reasoning_max_tokens")]
     pub fake_reasoning_max_tokens: u32,
+
+    #[serde(default)]
+    pub account_system: bool,
+
+    pub credentials_file: Option<std::path::PathBuf>,
 }
 
 impl Config {

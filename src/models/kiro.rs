@@ -131,6 +131,7 @@ pub struct ToolUse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
 pub struct KiroResponse {
     pub content: Option<String>,
     

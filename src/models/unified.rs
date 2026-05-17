@@ -33,6 +33,7 @@ pub struct ImageSource {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct UnifiedMessage {
     pub role: MessageRole,
     pub content: MessageContent,

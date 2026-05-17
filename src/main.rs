@@ -8,6 +8,16 @@ mod http;
 mod streaming;
 mod model_resolver;
 mod utils;
+mod debug_logger;
+mod debug_middleware;
+mod tokenizer;
+mod network_errors;
+mod payload_guards;
+mod kiro_errors;
+mod truncation_state;
+mod mcp_tools;
+mod account_manager;
+mod account_errors;
 
 use axum::{routing::{get, post}, Router, middleware};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -18,54 +28,115 @@ pub struct AppState {
     pub auth_manager: Arc<auth::AuthManager>,
     pub http_client: Arc<http::KiroHttpClient>,
     pub model_resolver: Arc<model_resolver::ModelResolver>,
+    pub debug_logger: Arc<debug_logger::DebugLogger>,
+    pub profile_arn: Option<String>,
+    pub truncation_cache: Arc<truncation_state::TruncationStateCache>,
+    pub account_mgr: Option<Arc<account_manager::AccountManager>>,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let log_level = std::env::var("LOG_LEVEL")
+        .unwrap_or_else(|_| "INFO".to_string())
+        .to_uppercase();
+
+    let default_filter = match log_level.as_str() {
+        "DEBUG" => "kiro_gateway=debug,tower_http=debug",
+        "WARNING" | "WARN" => "kiro_gateway=warn",
+        "ERROR" => "kiro_gateway=error",
+        _ => "kiro_gateway=info",
+    };
+
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "kiro_gateway=debug,tower_http=debug".into()),
+                .unwrap_or_else(|_| default_filter.into()),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
 
     let config = config::Config::load()?;
     
+    let api_region = config.kiro_api_region.clone()
+        .unwrap_or_else(|| config.kiro_region.clone());
+
     tracing::info!(
         host = %config.host,
         port = config.port,
-        region = %config.kiro_region,
+        sso_region = %config.kiro_region,
+        api_region = %api_region,
         "Starting Kiro Gateway"
     );
 
     let auth_manager = initialize_auth(&config).await?;
     let auth_manager = Arc::new(auth_manager);
-    
+
     let http_client = http::KiroHttpClient::with_proxy(
         auth_manager.clone(),
-        config.kiro_region.clone(),
+        api_region.clone(),
         config.vpn_proxy_url.clone(),
     )?;
-    
-    let model_resolver = Arc::new(model_resolver::ModelResolver::new());
-    
+
+    let model_resolver = Arc::new(model_resolver::ModelResolver::with_profile_arn(
+        auth_manager.clone(),
+        api_region.clone(),
+        config.profile_arn.clone(),
+    ));
+
+    model_resolver.clone().spawn_background_refresh();
+
+    let debug_mode = debug_logger::DebugMode::from_env();
+    if debug_mode.is_enabled() {
+        tracing::info!(mode = ?debug_mode, "Debug logging enabled");
+    }
+
+    crate::utils::truncation::init_from_env();
+    if crate::utils::truncation::is_enabled() {
+        tracing::info!("Truncation recovery enabled");
+    }
+
+    let debug_logger_arc = Arc::new(debug_logger::DebugLogger::new(debug_mode));
+
     let state = AppState {
         auth_manager,
         http_client: Arc::new(http_client),
         model_resolver,
+        debug_logger: debug_logger_arc.clone(),
+        profile_arn: config.profile_arn.clone(),
+        truncation_cache: Arc::new(truncation_state::TruncationStateCache::new()),
+        account_mgr: None,
     };
 
+    let debug_logger_for_middleware = debug_logger_arc.clone();
     let api_routes = Router::new()
         .route("/v1/models", get(routes::openai::list_models))
         .route("/v1/chat/completions", post(routes::openai::chat_completions))
         .route("/v1/messages", post(routes::anthropic::messages))
-        .layer(middleware::from_fn(auth::verify_api_key));
+        .route("/v1/messages/count_tokens", post(routes::anthropic::count_tokens))
+        .layer(middleware::from_fn(auth::verify_api_key))
+        .layer(middleware::from_fn_with_state(
+            debug_logger_for_middleware,
+            |axum::extract::State(logger): axum::extract::State<Arc<debug_logger::DebugLogger>>,
+             req: axum::extract::Request,
+             next: axum::middleware::Next| async move {
+                debug_middleware::debug_logging_middleware_with_logger(logger, req, next).await
+            }
+        ));
     
     let app = Router::new()
         .route("/", get(routes::health::health_check))
         .route("/health", get(routes::health::health_check))
         .merge(api_routes)
+        .layer(
+            tower_http::cors::CorsLayer::new()
+                .allow_origin(tower_http::cors::Any)
+                .allow_methods([
+                    axum::http::Method::GET,
+                    axum::http::Method::POST,
+                    axum::http::Method::OPTIONS,
+                ])
+                .allow_headers(tower_http::cors::Any),
+        )
         .with_state(state);
 
     let addr = config.socket_addr()?;
@@ -79,13 +150,19 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn initialize_auth(config: &config::Config) -> anyhow::Result<auth::AuthManager> {
+    if let Some(ref db_file) = config.kiro_cli_db_file {
+        tracing::info!("Loading credentials from kiro-cli SQLite: {:?}", db_file);
+        return auth::AuthManager::load_from_sqlite_sync(db_file.clone(), config.kiro_region.clone())
+            .map_err(|e| anyhow::anyhow!("Failed to load SQLite credentials: {}", e));
+    }
+
     if let Some(ref creds_file) = config.kiro_creds_file {
         tracing::info!("Loading credentials from file: {:?}", creds_file);
         return auth::AuthManager::load_from_file(creds_file.clone(), config.kiro_region.clone())
             .await
             .map_err(|e| anyhow::anyhow!("Failed to load credentials: {}", e));
     }
-    
+
     if let Some(ref refresh_token) = config.refresh_token {
         tracing::info!("Using refresh token from environment");
         return Ok(auth::AuthManager::new(
@@ -96,6 +173,11 @@ async fn initialize_auth(config: &config::Config) -> anyhow::Result<auth::AuthMa
             None,
         )?);
     }
-    
-    anyhow::bail!("No authentication method configured. Set KIRO_CREDS_FILE or REFRESH_TOKEN");
+
+    anyhow::bail!(
+        "No authentication method configured. Set one of:\n\
+        - KIRO_CLI_DB_FILE: path to kiro-cli SQLite database\n\
+        - KIRO_CREDS_FILE: path to Kiro Desktop JSON credentials\n\
+        - REFRESH_TOKEN: direct refresh token"
+    );
 }

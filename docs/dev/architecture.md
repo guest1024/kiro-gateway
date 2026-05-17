@@ -405,7 +405,7 @@ Kiro API 只接受 `user` / `assistant` 交替排列，网关自动处理：
 
 启用调试日志排查：
 ```bash
-DEBUG_MODE=errors python main.py
+DEBUG_MODE=errors ./target/release/kiro-gateway
 # 查看 debug_logs/ 目录下的请求/响应日志
 ```
 

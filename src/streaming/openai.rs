@@ -129,6 +129,38 @@ pub fn create_finish_chunk(request_id: &str, model: &str, finish_reason: &str) -
     Bytes::from(format!("data: {}\n\n", json))
 }
 
+pub fn make_usage_chunk(
+    request_id: &str,
+    model: &str,
+    input_tokens: u32,
+    output_tokens: u32,
+    cache_read: Option<u32>,
+    cache_creation: Option<u32>,
+) -> Bytes {
+    
+    let chunk = ChatCompletionChunk {
+        id: request_id.to_string(),
+        object: "chat.completion.chunk".to_string(),
+        created: now_secs(),
+        model: model.to_string(),
+        choices: vec![],
+    };
+    let mut json_val = serde_json::to_value(&chunk).unwrap_or_default();
+    let usage = serde_json::json!({
+        "prompt_tokens": input_tokens,
+        "completion_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+        "prompt_tokens_details": cache_read.map(|c| serde_json::json!({"cached_tokens": c})),
+        "cache_read_input_tokens": cache_read,
+        "cache_creation_input_tokens": cache_creation,
+    });
+    if let Some(obj) = json_val.as_object_mut() {
+        obj.insert("usage".to_string(), usage);
+    }
+    let json = serde_json::to_string(&json_val).unwrap_or_default();
+    Bytes::from(format!("data: {}\n\n", json))
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -1,19 +1,44 @@
 use crate::models::{
-    anthropic::{MessagesRequest, Message, MessageContent as AnthropicContent, ContentBlock, Tool as AnthropicTool},
+    anthropic::{MessagesRequest, Message, MessageContent as AnthropicContent, ContentBlock, Tool as AnthropicTool, SystemPrompt},
     kiro::*,
     unified::{UnifiedMessage, MessageRole, MessageContent, Image, ToolResult},
 };
 use crate::converters::core::preprocess_messages;
-use crate::converters::tools::{sanitize_json_schema, validate_tool_name};
+use crate::converters::tools::{sanitize_json_schema, validate_tool_name, process_long_descriptions};
 use crate::utils::thinking::build_thinking_injection;
+use crate::utils::stable_conversation_id_from_anthropic;
 use crate::error::{Error, Result};
-use uuid::Uuid;
+
+fn extract_system_text(system: &Option<SystemPrompt>) -> Option<String> {
+    match system {
+        None => None,
+        Some(SystemPrompt::Text(s)) => {
+            if s.is_empty() { None } else { Some(s.clone()) }
+        }
+        Some(SystemPrompt::Blocks(blocks)) => {
+            let text: String = blocks
+                .iter()
+                .filter(|b| b.block_type == "text")
+                .map(|b| b.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if text.is_empty() { None } else { Some(text) }
+        }
+    }
+}
+
+fn system_as_str(system: &Option<SystemPrompt>) -> Option<&str> {
+    match system {
+        Some(SystemPrompt::Text(s)) if !s.is_empty() => Some(s.as_str()),
+        _ => None,
+    }
+}
 
 pub fn convert_anthropic_to_kiro(
     request: MessagesRequest,
     profile_arn: Option<String>,
 ) -> Result<KiroPayload> {
-    let system_prompt = request.system.clone();
+    let system_prompt = extract_system_text(&request.system);
     let unified_messages = convert_anthropic_messages_to_unified(&request.messages)?;
     let mut processed = preprocess_messages(unified_messages, system_prompt)?;
 
@@ -22,9 +47,14 @@ pub fn convert_anthropic_to_kiro(
             let budget = thinking_cfg.budget_tokens.unwrap_or(8000);
             inject_thinking_into_last_user(&mut processed, budget);
         }
+    } else if is_fake_reasoning_enabled() {
+        inject_thinking_into_last_user(&mut processed, fake_reasoning_max_tokens());
     }
 
-    let conversation_id = Uuid::new_v4().to_string();
+    let conversation_id = stable_conversation_id_from_anthropic(
+        system_as_str(&request.system),
+        &request.messages,
+    );
     let model_id = request.model.clone();
 
     let (mut current_message, history) = split_messages_for_kiro(processed, &model_id)?;
@@ -33,8 +63,12 @@ pub fn convert_anthropic_to_kiro(
     let mut kiro_tools: Option<Vec<ToolSpecification>> = None;
 
     if let Some(tools) = request.tools.as_ref() {
-        let built = build_kiro_tools(tools)?;
+        let (built, extra_system) = build_kiro_tools(tools)?;
         if !built.is_empty() {
+            if let Some(extra) = extra_system {
+                let content = current_message.user_input_message.content.clone();
+                current_message.user_input_message.content = format!("{}{}", extra, content);
+            }
             kiro_tools = Some(built);
             needs_context = true;
         }
@@ -97,6 +131,18 @@ fn inject_thinking_into_last_user(messages: &mut [UnifiedMessage], budget: u32) 
     }
 }
 
+fn is_fake_reasoning_enabled() -> bool {
+    let val = std::env::var("FAKE_REASONING").unwrap_or_default().to_lowercase();
+    !matches!(val.as_str(), "" | "false" | "0" | "no" | "disabled" | "off")
+}
+
+fn fake_reasoning_max_tokens() -> u32 {
+    std::env::var("FAKE_REASONING_MAX_TOKENS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4000)
+}
+
 fn convert_tool_results_to_kiro(results: &[ToolResult]) -> Vec<ToolResultMessage> {
     results
         .iter()
@@ -110,20 +156,36 @@ fn convert_tool_results_to_kiro(results: &[ToolResult]) -> Vec<ToolResultMessage
         .collect()
 }
 
-fn build_kiro_tools(tools: &[AnthropicTool]) -> Result<Vec<ToolSpecification>> {
-    let mut result = Vec::new();
+fn build_kiro_tools(tools: &[AnthropicTool]) -> Result<(Vec<ToolSpecification>, Option<String>)> {
+    let mut validated: Vec<(&AnthropicTool, String)> = Vec::new();
     for tool in tools {
         validate_tool_name(&tool.name).map_err(Error::InvalidRequest)?;
-        let sanitized = sanitize_json_schema(&tool.input_schema);
-        result.push(ToolSpecification {
-            tool_specification: ToolSpec {
-                name: tool.name.clone(),
-                description: tool.description.clone().unwrap_or_default(),
-                input_schema: InputSchema { json: sanitized },
-            },
-        });
+        validated.push((tool, tool.description.clone().unwrap_or_default()));
     }
-    Ok(result)
+
+    let name_desc: Vec<(String, String)> = validated
+        .iter()
+        .map(|(t, d)| (t.name.clone(), d.clone()))
+        .collect();
+
+    let processed = process_long_descriptions(name_desc);
+
+    let kiro_tools: Vec<ToolSpecification> = validated
+        .iter()
+        .zip(processed.descriptions.iter())
+        .map(|((tool, _), (_, desc))| {
+            let sanitized = sanitize_json_schema(&tool.input_schema);
+            ToolSpecification {
+                tool_specification: ToolSpec {
+                    name: tool.name.clone(),
+                    description: desc.clone(),
+                    input_schema: InputSchema { json: sanitized },
+                },
+            }
+        })
+        .collect();
+
+    Ok((kiro_tools, processed.extra_system_prompt))
 }
 
 fn convert_anthropic_messages_to_unified(messages: &[Message]) -> Result<Vec<UnifiedMessage>> {
@@ -177,8 +239,8 @@ fn extract_from_content(
 
             for block in blocks {
                 match block {
-                    ContentBlock::Text { text } => texts.push(text.clone()),
-                    ContentBlock::Image { source } => {
+                    ContentBlock::Text { text, .. } => texts.push(text.clone()),
+                    ContentBlock::Image { source, .. } => {
                         if source.source_type == "base64" {
                             let format = source.media_type
                                 .strip_prefix("image/")
@@ -383,8 +445,10 @@ mod tests {
                 "required": [],
                 "additionalProperties": false
             }),
+            cache_control: None,
         }];
-        let kiro = build_kiro_tools(&tools).unwrap();
+        let (kiro, extra) = build_kiro_tools(&tools).unwrap();
+        assert!(extra.is_none());
         let s = &kiro[0].tool_specification.input_schema.json;
         assert!(s.get("required").is_none());
         assert!(s.get("additionalProperties").is_none());

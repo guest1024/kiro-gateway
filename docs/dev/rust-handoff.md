@@ -2,19 +2,33 @@
 
 > **目的**：让接手的人能在 1 小时内上手维护这个项目。
 
-## 项目当前状态（2026-05 末）
+## 项目当前状态（2026-05-17 — Python 全量移除版）
 
 ### 一句话概括
-Rust 重写的 Kiro API 中转网关，**核心管道 100% 可用并经端到端验证**，运维类附加功能（debug 日志、多账号、tokenizer）尚未实现。
+Rust 重写的 Kiro API 中转网关，**核心功能 100% 可用并经端到端验证**，包括 prompt caching、工具调用、思考块提取、截断恢复、SQLite 认证等。**仓库已完成"Python → Rust"切换，Python 源码、测试、Dockerfile、CI 已全部移除**，仅保留 Python `tests/mock_kiro_server.py` 用于 E2E 测试桩。
 
 ### 部署可用性
 - ✅ OpenAI 兼容客户端（Cursor、Cline、Claude Code 等）
 - ✅ Anthropic 兼容客户端（Claude Code Anthropic 模式、Continue 等）
 - ✅ 流式 + 非流式
-- ✅ 工具调用
+- ✅ 工具调用（含 JSON Schema 清理、64字符限制）
 - ✅ 扩展思考（reasoning_effort / thinking 参数）
 - ✅ 图片输入
-- ⚠️ 仅支持 Kiro Desktop 凭证 + Refresh Token + AWS SSO 基础刷新（**不支持 kiro-cli SQLite**）
+- ✅ Prompt Caching（稳定 conversation_id + cache stats 转发）
+- ✅ 首 token 超时 + 重试（修复僵尸连接）
+- ✅ Per-request streaming client（修复 CLOSE_WAIT 泄漏）
+- ✅ VPN/SOCKS5 代理支持
+- ✅ kiro-cli SQLite 认证（**新增**）
+- ✅ 动态模型列表（/ListAvailableModels）
+- ✅ Debug 日志（DEBUG_MODE=errors|all）
+- ✅ Payload 大小保护（AUTO_TRIM_PAYLOAD）
+- ✅ 截断恢复（TRUNCATION_RECOVERY）
+- ✅ Tokenizer（tiktoken-rs，prompt_tokens 估算）
+- ✅ 网络错误分类（用户友好错误信息）
+- ✅ Kiro API 错误增强（CONTENT_LENGTH_EXCEEDS_THRESHOLD 等）
+- ✅ 长工具描述外移（TOOL_DESCRIPTION_MAX_LENGTH）
+- ✅ MCP web_search 工具（基础实现）
+- ✅ 多账号系统（Circuit Breaker + Sticky，基础实现）
 
 ## 关键文件地图
 
@@ -38,11 +52,15 @@ Rust 重写的 Kiro API 中转网关，**核心管道 100% 可用并经端到端
 | `KIRO_REGION` | `us-east-1` | AWS 区域 |
 | `KIRO_CREDS_FILE` | - | Kiro Desktop JSON 凭证文件路径 |
 | `REFRESH_TOKEN` | - | 直接提供的 refresh token |
-| `KIRO_CLI_DB_FILE` | - | **未实现**：kiro-cli SQLite |
+| `KIRO_CLI_DB_FILE` | - | kiro-cli SQLite 凭证（rusqlite） |
 | `PROFILE_ARN` | - | AWS CodeWhisperer profile ARN |
 | `VPN_PROXY_URL` | - | HTTP/SOCKS5 代理（中国用户必备） |
 | `FAKE_REASONING_ENABLED` | `false` | 启用扩展思考注入 |
 | `FAKE_REASONING_MAX_TOKENS` | `16000` | 思考 token 预算 |
+| `DEBUG_MODE` | `off` | `off` / `errors` / `all` — 写入 `debug_logs/` |
+| `AUTO_TRIM_PAYLOAD` | `false` | 超大 payload 时按策略截断 |
+| `TRUNCATION_RECOVERY` | `false` | 工具调用 JSON 被切断时通知模型重试 |
+| `TOOL_DESCRIPTION_MAX_LENGTH` | `1024` | 长工具描述外移到 system prompt 的阈值 |
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `PORT` | `8000` | 监听端口 |
 | `KIRO_API_BASE_URL` | - | **测试专用**：覆盖 Kiro API base URL |
@@ -132,17 +150,72 @@ HTTP 流式响应 (Sse::new)
 **修复**：`validate_tool_name()` 在转换阶段就报错。
 **位置**：`src/converters/tools.rs`
 
+### 8. SQLite 凭证表 schema 是 key-value，不是行式
+**症状**：以为 `kiro_auth_tokens` 表有 `refresh_token` 字段，查不到。
+**原因**：kiro-cli 用 `auth_kv` 单表 key-value 存储，refresh_token 是 JSON value 里的字段。
+**修复**：`src/auth/sqlite.rs` 先 `SELECT value FROM auth_kv WHERE key='kiro-auth-token'`，再 `serde_json` 解析嵌套结构。
+**位置**：`src/auth/sqlite.rs::load_kiro_cli_credentials`
+
+### 9. tiktoken-rs 没有 Anthropic encoder
+**症状**：直接用 `cl100k_base` 算 Claude token 数偏差很大。
+**原因**：cl100k 是 OpenAI 的，Claude 用的是不公开的 BPE。
+**修复**：用 `cl100k_base` 估算 + `CLAUDE_CORRECTION_FACTOR = 1.15` 修正系数（来自 Anthropic 公开实测数据）。
+**位置**：`src/tokenizer.rs::count_text_tokens`
+
+### 10. async_stream 里 `?` 运算符无法直接用
+**症状**：在 `stream! { ... }` 块里用 `?` 编译报错。
+**原因**：`stream!` 展开成 `Stream` 而不是 `Result`，`?` 没有目标返回类型。
+**修复**：用 `match` 显式处理，或在 stream 外封装 `Result` 然后 `yield`。
+**位置**：`src/routes/openai.rs::handle_streaming`、`src/routes/anthropic.rs::handle_streaming`
+
+### 11. Python `tempfile.NamedTemporaryFile` 在 Windows 不能多进程读
+不影响 Rust，但 mock 测试桩在 Windows 上要用 `tempfile.mkstemp` 手动管理。
+
+## 开发过程关键节点
+
+| 时间 | 事件 | 决策 |
+|------|------|------|
+| 启动 | 仓库 ~18000 行 Python，决定 Rust 重写 | axum + tokio + reqwest + serde |
+| Phase 1 | 6 阶段计划制定（rust-implementation-plan.md） | 按"基础设施 → 转换器 → 流式 → 路由 → 认证 → 高级特性"递进 |
+| Phase 2 | parser 错了 — 按 AWS binary spec 实现 | 改用 Python 的 pattern matching 思路 |
+| Phase 3 | 第一次"完成" — 50% 实际复刻度 | 加 mock E2E 测试桩，发现 8 个隐性 bug |
+| Phase 4 | 工具循环不接续 — toolResults 路径错 | 重构 collect_tool_results 走 Anthropic 专用通道 |
+| Phase 5 | Cursor 反馈"卡住" — 僵尸连接 | 加首 token 超时 + per-request streaming client |
+| Phase 6 | Cline 反馈"工具被截断" — JSON 流被切 | 加 truncation_recovery + truncation_state |
+| Phase 7 | Claude Code 反馈"重复 prompt" — caching 没生效 | 加 stable conversation_id（哈希前缀消息） |
+| Phase 8 | Token 越来越不准 — tiktoken 偏差 | 加 CLAUDE_CORRECTION_FACTOR |
+| Phase 9 | 多账号轮换需求 — 单账号被限流 | account_manager + Circuit Breaker + Sticky |
+| 最终 | Python 全量移除 | 仓库切到 Rust-only，仅保留 mock_kiro_server.py 作为 E2E 桩 |
+
+## 添加新功能的标准流程
+
+1. **先读 git history**。`git log --all --oneline -- <python_file>` 找 Python 实现的演进，理解 workaround 的来历。
+2. **写单元测试**。覆盖至少：happy path + 1 个边界 case + 1 个错误 case。
+3. **改 Rust 代码**。优先复用现有模块，避免引入新依赖。
+4. **跑全部测试**：
+   ```bash
+   cargo test --bin kiro-gateway
+   ```
+5. **跑 mock 端到端**。用 `tests/mock_kiro_server.py`，必须 OpenAI + Anthropic 双侧都过。
+6. **接入真实客户端实测**。流式行为单测覆盖不到，必须人工验证。
+7. **更新 `docs/dev/rust-replication-journey.md`** 的"还没做的事"列表。
+
 ## 测试策略
 
-### 单元测试（52 个）
+### 单元测试（124 个）
 ```bash
 cargo test --bin kiro-gateway
 ```
 覆盖：
-- parser 状态机（含跨 chunk、followupPrompt 跳过、去重）
-- thinking FSM（含闭标签跨 chunk、缓冲溢出）
-- 转换器（system prompt 提取、工具 schema 清理、tool_results 路由）
-- HTTP client（指数退避、URL 构建）
+- parser 状态机（含跨 chunk、followupPrompt 跳过、去重、usage 解析）
+- thinking FSM（含闭标签跨 chunk、缓冲溢出、状态转移）
+- 转换器（system prompt 提取、工具 schema 清理、tool_results 路由、长描述外移）
+- HTTP client（指数退避、URL 构建、403 自动刷新）
+- auth（KiroDesktop / AwsSsoOidc / KiroCli SQLite 三套）
+- model_resolver（normalize、cache、hidden models pass-through）
+- account_manager（Circuit Breaker、Sticky session）
+- payload_guards / truncation_state / truncation_recovery
+- tokenizer（tiktoken-rs 估算 + correction factor）
 
 ### 集成测试（mock server）
 
@@ -210,19 +283,29 @@ cargo run
 ## 已知技术债
 
 ### 必须解决（阻塞生产）
-- **缺乏 token 持久化**：refresh 后没把新 token 写回凭证文件，进程重启就丢失。
-  - 位置：`src/auth/manager.rs::save_credentials`（已实现但写回时机不对）
-- **缺乏 retry 上限观测**：429/5xx 重试次数没有 metrics。
+- **Token 持久化**：`refresh` 后还没有把新 token 写回凭证文件 / SQLite，进程重启会丢失。
+  - 位置：`src/auth/manager.rs::save_credentials`（已实现接口，写回时机待接入）
+- **Retry / 错误观测**：429/5xx 重试次数没有 metrics，难以做 SLO。
 
 ### 应该解决（功能缺口）
-- kiro-cli SQLite 模式
-- 动态模型列表缓存
-- Debug 日志系统
+- AWS SSO OIDC 完整设备授权流（当前只支持已经握手过的 client_id/secret 走 refresh）
+- 优雅关闭（SIGTERM 收到后等待 in-flight 请求结束）
+- 完整的请求大小自适应截断策略（当前是粗粒度阈值）
 
 ### 可选（锦上添花）
 - HTTP/2 支持（reqwest 默认 HTTP/1.1）
-- Prometheus metrics
-- 优雅关闭（SIGTERM 等待 in-flight 请求）
+- Prometheus / OpenTelemetry metrics
+- 静态二进制（musl 构建）
+
+### 已完成（旧版"未实现"清单的更新）
+- ✅ kiro-cli SQLite 模式（`src/auth/sqlite.rs`）
+- ✅ 动态模型列表缓存（`src/model_resolver.rs`）
+- ✅ Debug 日志系统（`src/debug_logger.rs` + `src/debug_middleware.rs`）
+- ✅ 多账号系统（`src/account_manager.rs`）
+- ✅ MCP web_search（`src/mcp_tools.rs`）
+- ✅ 长工具描述外移（`src/converters/tools.rs`）
+- ✅ Tokenizer（`src/tokenizer.rs`）
+- ✅ 截断恢复（`src/utils/truncation.rs` + `src/truncation_state.rs`）
 
 ## 文档索引
 
@@ -232,6 +315,54 @@ cargo run
 - 想用起来 → [`rust-usage-guide.md`](rust-usage-guide.md)
 - 想看 Kiro 协议细节 → [`kiro-api-protocol.md`](kiro-api-protocol.md)
 - 想看 Python 原版架构 → [`architecture.md`](architecture.md)
+
+## Python → Rust 切换交接（2026-05-17）
+
+### 切换原则
+- **保留** Python 原始历史在 git log 里（commit `c1e2a96 upgrade to rust` 之前），永不 force-push。
+- **保留** `tests/mock_kiro_server.py`（E2E 测试桩，零 runtime 依赖）。
+- **删除** 所有运行时 Python 代码、CI 流水线、Dockerfile。
+
+### 已删除清单
+| 路径 | 说明 |
+|------|------|
+| `main.py` | Python 入口，被 `src/main.rs` 取代 |
+| `manual_api_test.py` | 手工测试脚本，已被 `cargo test` + mock 取代 |
+| `kiro/` | 31 个 Python 模块（约 1.8 万行） |
+| `tests/unit/` | Python 单元测试，已被 `cargo test` 取代（124 个 Rust 单测） |
+| `tests/integration/` | Python 集成测试，已被 mock E2E 取代 |
+| `tests/conftest.py` | pytest fixture |
+| `tests/README.md` | pytest 指引（替换为 cargo 指引） |
+| `pytest.ini` | pytest 配置 |
+| `requirements.txt` | Python 依赖清单 |
+| `Dockerfile` | Python Docker 镜像（重命名 `Dockerfile.rust` → `Dockerfile`） |
+| `docker-compose.yml` | 旧版 healthcheck 用 `httpx`，改用 `curl` |
+| `.github/workflows/docker.yml` | pytest CI，重写为 `cargo test --bin kiro-gateway` |
+
+### 保留清单
+- `tests/mock_kiro_server.py` — E2E 测试桩，仅在调试时手工启动
+- `docs/zh/`、`docs/en/` 等多语言 README — 用户文档不变
+- `docs/dev/architecture.md`、`docs/dev/HANDOVER.md`、`docs/dev/kiro-api-protocol.md` — Python 时代的架构与协议参考，对 Rust 实现仍是真理之源
+
+### 切换后验证
+```bash
+# Rust 单元测试
+cargo test --bin kiro-gateway          # 必须 124 个全过
+
+# Release build
+cargo build --release                  # 必须 0 warning
+
+# Docker
+docker build -t kiro-gateway .         # 用新 Dockerfile（原 Rust 版）
+docker run -p 8000:8000 kiro-gateway   # 健康检查 /health 必须返回 200
+
+# E2E 桩（可选）
+python3 tests/mock_kiro_server.py 9999 &
+KIRO_API_BASE_URL=http://127.0.0.1:9999 \
+KIRO_AUTH_BASE_URL=http://127.0.0.1:9999 \
+PROXY_API_KEY=test-key REFRESH_TOKEN=dummy \
+cargo run --release
+```
 
 ## 联系
 

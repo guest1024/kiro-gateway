@@ -14,7 +14,7 @@ use crate::{
         convert_event_to_openai_sse, create_done_event, create_initial_chunk, create_finish_chunk,
         deduplicate_tool_calls,
     },
-    streaming::openai::{make_content_chunk, make_reasoning_chunk},
+    streaming::openai::{make_content_chunk, make_reasoning_chunk, make_usage_chunk},
     utils::thinking::ThinkingParser,
     error::{Error, Result},
     AppState,
@@ -35,27 +35,20 @@ pub struct Model {
     owned_by: String,
 }
 
-pub async fn list_models(State(_state): State<AppState>) -> Result<Response> {
-    let models = vec![
-        "claude-sonnet-4.5",
-        "claude-haiku-4.5",
-        "claude-sonnet-4",
-        "claude-3.7-sonnet",
-        "glm-5",
-        "deepseek-v3.2",
-        "minimax-m2.5",
-        "minimax-m2.1",
-        "qwen3-coder-next",
-    ];
+pub async fn list_models(State(state): State<AppState>) -> Result<Response> {
+    let models = state.model_resolver.list_models().await;
 
     let model_list = ModelList {
         object: "list".to_string(),
-        data: models.iter().map(|id| Model {
-            id: id.to_string(),
-            object: "model".to_string(),
-            created: 1700000000,
-            owned_by: "kiro".to_string(),
-        }).collect(),
+        data: models
+            .iter()
+            .map(|m| Model {
+                id: m.model_id.clone(),
+                object: "model".to_string(),
+                created: 1700000000,
+                owned_by: "kiro".to_string(),
+            })
+            .collect(),
     };
 
     Ok(Json(model_list).into_response())
@@ -73,9 +66,9 @@ pub async fn chat_completions(
     req.model = resolved_model.clone();
 
     if req.stream {
-        handle_streaming(state, req, request_id, model).await
+        handle_streaming(state, req, request_id, resolved_model).await
     } else {
-        handle_non_streaming(state, req, request_id, model).await
+        handle_non_streaming(state, req, request_id, resolved_model).await
     }
 }
 
@@ -85,7 +78,20 @@ async fn handle_non_streaming(
     request_id: String,
     display_model: String,
 ) -> Result<Response> {
-    let kiro_payload = convert_openai_to_kiro(request, None)?;
+    state.debug_logger.prepare_request(&request_id).await;
+
+    let request = inject_truncation_recovery_openai(request, &state);
+
+    if let Ok(body) = serde_json::to_vec(&request) {
+        state.debug_logger.log_client_request(&body).await;
+    }
+
+    let mut kiro_payload = convert_openai_to_kiro(request, state.profile_arn.clone())?;
+    crate::payload_guards::auto_trim_if_needed(&mut kiro_payload);
+
+    if let Ok(kiro_body) = serde_json::to_vec(&kiro_payload) {
+        state.debug_logger.log_kiro_request(&kiro_body).await;
+    }
 
     let response = state
         .http_client
@@ -102,15 +108,72 @@ async fn handle_non_streaming(
     let final_events = parser.finalize();
 
     let mut full_content = String::new();
+    let mut reasoning_content = String::new();
     let mut tool_calls = Vec::new();
     let mut input_tokens = 0u32;
     let mut output_tokens = 0u32;
+    let mut cache_read: Option<u32> = None;
+    let mut cache_creation: Option<u32> = None;
 
     for ev in events.into_iter().chain(final_events.into_iter()) {
         match ev {
-            ParsedEvent::Content(text) => full_content.push_str(&text),
-            ParsedEvent::ToolCallComplete(tc) => tool_calls.push(tc),
-            ParsedEvent::Usage(u) => output_tokens = u as u32,
+            ParsedEvent::Content(text) => {
+                let mut tp = ThinkingParser::new();
+                let parsed = tp.feed(&text);
+                let final_parsed = tp.finalize();
+
+                let handling = crate::utils::thinking::get_fake_reasoning_handling();
+
+                for p in [parsed, final_parsed] {
+                    let (reasoning_out, content_prepend) =
+                        crate::utils::thinking::apply_reasoning_handling(p.thinking_content, handling);
+                    if let Some(r) = reasoning_out {
+                        if !r.is_empty() {
+                            reasoning_content.push_str(&r);
+                        }
+                    }
+                    if let Some(pre) = content_prepend {
+                        full_content.push_str(&pre);
+                    }
+                    if let Some(c) = p.regular_content {
+                        full_content.push_str(&c);
+                    }
+                }
+            }
+            ParsedEvent::ToolCallComplete(tc) => {
+                if let Some(ref trunc) = tc.truncation_info {
+                    if crate::utils::truncation::is_enabled() {
+                        state.truncation_cache.record_tool_truncation(
+                            &tc.id,
+                            &tc.function.name,
+                            trunc.size_bytes,
+                            &trunc.reason,
+                        );
+                    }
+                }
+                tool_calls.push(tc);
+            }
+            ParsedEvent::Usage(u) => {
+                output_tokens = u.output_tokens.unwrap_or(u.total_tokens) as u32;
+                if let Some(v) = u.input_tokens {
+                    input_tokens = v as u32;
+                } else if input_tokens == 0 {
+                    let msg_pairs: Vec<(&str, &str)> = kiro_payload
+                        .conversation_state
+                        .history
+                        .iter()
+                        .filter_map(|h| match h {
+                            crate::models::kiro::HistoryMessage::UserInput { user_input_message } =>
+                                Some(("user", user_input_message.content.as_str())),
+                            crate::models::kiro::HistoryMessage::AssistantResponse { assistant_response_message } =>
+                                Some(("assistant", assistant_response_message.content.as_str())),
+                        })
+                        .collect();
+                    input_tokens = crate::tokenizer::count_messages_tokens(&msg_pairs);
+                }
+                if let Some(v) = u.cache_read_input_tokens { cache_read = Some(v as u32); }
+                if let Some(v) = u.cache_creation_input_tokens { cache_creation = Some(v as u32); }
+            }
             ParsedEvent::ContextUsage(_) => {}
         }
     }
@@ -154,7 +217,7 @@ async fn handle_non_streaming(
             message: ChatMessage {
                 role: "assistant".to_string(),
                 content: content_field,
-                reasoning_content: None,
+                reasoning_content: if reasoning_content.is_empty() { None } else { Some(reasoning_content) },
                 name: None,
                 tool_calls: openai_tool_calls,
                 tool_call_id: None,
@@ -165,6 +228,11 @@ async fn handle_non_streaming(
             prompt_tokens: input_tokens,
             completion_tokens: output_tokens,
             total_tokens: input_tokens + output_tokens,
+            prompt_tokens_details: cache_read.map(|c| crate::models::openai::PromptTokensDetails {
+                cached_tokens: Some(c),
+            }),
+            cache_read_input_tokens: cache_read,
+            cache_creation_input_tokens: cache_creation,
         }),
     };
 
@@ -177,7 +245,19 @@ async fn handle_streaming(
     request_id: String,
     display_model: String,
 ) -> Result<Response> {
-    let kiro_payload = convert_openai_to_kiro(request, None)?;
+    let include_usage = request.stream_options.as_ref().map(|o| o.include_usage).unwrap_or(false);
+    let request = inject_truncation_recovery_openai(request, &state);
+
+    state.debug_logger.prepare_request(&request_id).await;
+    if let Ok(body) = serde_json::to_vec(&request) {
+        state.debug_logger.log_client_request(&body).await;
+    }
+
+    let mut kiro_payload = convert_openai_to_kiro(request, state.profile_arn.clone())?;
+    crate::payload_guards::auto_trim_if_needed(&mut kiro_payload);
+    if let Ok(kiro_body) = serde_json::to_vec(&kiro_payload) {
+        state.debug_logger.log_kiro_request(&kiro_body).await;
+    }
 
     let response = state
         .http_client
@@ -193,10 +273,13 @@ async fn handle_streaming(
 
     let parser = std::sync::Arc::new(tokio::sync::Mutex::new(AwsEventStreamParser::new()));
     let thinking_parser = std::sync::Arc::new(tokio::sync::Mutex::new(ThinkingParser::new()));
+    let usage_capture: std::sync::Arc<tokio::sync::Mutex<Option<crate::streaming::parser::UsageInfo>>> =
+        std::sync::Arc::new(tokio::sync::Mutex::new(None));
     let request_id_for_body = request_id.clone();
     let model_for_body = display_model.clone();
     let parser_clone = parser.clone();
     let thinking_clone = thinking_parser.clone();
+    let usage_clone = usage_capture.clone();
     let first_byte_received = std::sync::Arc::new(tokio::sync::Mutex::new(false));
     let first_byte_clone = first_byte_received.clone();
 
@@ -251,6 +334,7 @@ async fn handle_streaming(
         let model = model_for_body.clone();
         let parser = parser_clone.clone();
         let thinking = thinking_clone.clone();
+        let usage_cap = usage_clone.clone();
 
         let fut = async move {
             let mut output: Vec<std::result::Result<bytes::Bytes, Infallible>> = Vec::new();
@@ -265,16 +349,35 @@ async fn handle_streaming(
                                 let mut tp = thinking.lock().await;
                                 let parsed = tp.feed(&text);
                                 drop(tp);
-                                if let Some(reasoning) = parsed.thinking_content {
+
+                                let handling = crate::utils::thinking::get_fake_reasoning_handling();
+                                let (reasoning_out, content_prepend) =
+                                    crate::utils::thinking::apply_reasoning_handling(
+                                        parsed.thinking_content,
+                                        handling,
+                                    );
+
+                                if let Some(reasoning) = reasoning_out {
                                     if !reasoning.is_empty() {
                                         output.push(Ok(make_reasoning_chunk(reasoning, &request_id, &model)));
                                     }
                                 }
-                                if let Some(content) = parsed.regular_content {
+
+                                let combined_content = match (content_prepend, parsed.regular_content) {
+                                    (Some(pre), Some(reg)) => Some(format!("{}{}", pre, reg)),
+                                    (Some(pre), None) => Some(pre),
+                                    (None, Some(reg)) => Some(reg),
+                                    (None, None) => None,
+                                };
+
+                                if let Some(content) = combined_content {
                                     if !content.is_empty() {
                                         output.push(Ok(make_content_chunk(content, &request_id, &model)));
                                     }
                                 }
+                            }
+                            ParsedEvent::Usage(u) => {
+                                *usage_cap.lock().await = Some(u);
                             }
                             other => {
                                 if let Some(sse) = convert_event_to_openai_sse(&other, &request_id, &model) {
@@ -298,18 +401,30 @@ async fn handle_streaming(
     let model_for_finalize = display_model.clone();
     let parser_for_finalize = parser.clone();
     let thinking_for_finalize = thinking_parser.clone();
+    let usage_for_finalize = usage_capture.clone();
 
     let finalize = async_stream::stream! {
         let mut tp = thinking_for_finalize.lock().await;
         let final_thinking = tp.finalize();
         drop(tp);
 
-        if let Some(reasoning) = final_thinking.thinking_content {
+        let handling = crate::utils::thinking::get_fake_reasoning_handling();
+        let (reasoning_out, content_prepend) =
+            crate::utils::thinking::apply_reasoning_handling(final_thinking.thinking_content, handling);
+
+        if let Some(reasoning) = reasoning_out {
             if !reasoning.is_empty() {
                 yield Ok::<bytes::Bytes, Infallible>(make_reasoning_chunk(reasoning, &request_id_for_finalize, &model_for_finalize));
             }
         }
-        if let Some(content) = final_thinking.regular_content {
+
+        let combined = match (content_prepend, final_thinking.regular_content) {
+            (Some(pre), Some(reg)) => Some(format!("{}{}", pre, reg)),
+            (Some(pre), None) => Some(pre),
+            (None, Some(reg)) => Some(reg),
+            (None, None) => None,
+        };
+        if let Some(content) = combined {
             if !content.is_empty() {
                 yield Ok(make_content_chunk(content, &request_id_for_finalize, &model_for_finalize));
             }
@@ -325,6 +440,25 @@ async fn handle_streaming(
         }
 
         yield Ok(create_finish_chunk(&request_id_for_finalize, &model_for_finalize, "stop"));
+
+        if include_usage {
+            let usage_guard = usage_for_finalize.lock().await;
+            if let Some(u) = usage_guard.as_ref() {
+                let output_tok = u.output_tokens.unwrap_or(u.total_tokens) as u32;
+                let input_tok = u.input_tokens.unwrap_or(0) as u32;
+                let cache_read = u.cache_read_input_tokens.map(|v| v as u32);
+                let cache_creation = u.cache_creation_input_tokens.map(|v| v as u32);
+                let usage_chunk = make_usage_chunk(
+                    &request_id_for_finalize,
+                    &model_for_finalize,
+                    input_tok,
+                    output_tok,
+                    cache_read,
+                    cache_creation,
+                );
+                yield Ok(usage_chunk);
+            }
+        }
     };
 
     let done = stream::once(async { Ok::<_, Infallible>(create_done_event()) });
@@ -347,4 +481,31 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn inject_truncation_recovery_openai(
+    mut request: ChatCompletionRequest,
+    state: &AppState,
+) -> ChatCompletionRequest {
+    if !crate::utils::truncation::is_enabled() {
+        return request;
+    }
+
+    for msg in &mut request.messages {
+        if msg.role != "tool" {
+            continue;
+        }
+        let Some(ref tool_call_id) = msg.tool_call_id else { continue; };
+        if let Some(trunc) = state.truncation_cache.take_tool_truncation(tool_call_id) {
+            let recovery_msg = crate::utils::truncation::generate_truncation_tool_result(
+                &trunc.tool_name,
+                tool_call_id,
+                trunc.size_bytes,
+                &trunc.reason,
+            );
+            msg.content = Some(MessageContent::Text(recovery_msg));
+        }
+    }
+
+    request
 }

@@ -37,6 +37,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Utilities
 uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
+tiktoken-rs = "0.5"
+http-body-util = "0.1"
+rusqlite = { version = "0.31", features = ["bundled"] }
+regex = "1"
 chrono = { version = "0.4", features = ["serde"] }
 bytes = "1"
 async-stream = "0.3"
@@ -45,6 +50,7 @@ async-stream = "0.3"
 proptest = "1"
 tokio-test = "0.4"
 wiremock = "0.5"
+tempfile = "3"
 
 [profile.release]
 opt-level = 3

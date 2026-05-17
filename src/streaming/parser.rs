@@ -18,6 +18,15 @@ pub struct ToolCall {
     #[serde(rename = "type")]
     pub call_type: String,
     pub function: FunctionCall,
+    #[serde(skip)]
+    pub truncation_info: Option<TruncationInfo>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TruncationInfo {
+    pub size_bytes: usize,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,11 +35,21 @@ pub struct FunctionCall {
     pub arguments: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct UsageInfo {
+    pub total_tokens: u64,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cache_read_input_tokens: Option<u64>,
+    pub cache_creation_input_tokens: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 pub enum ParsedEvent {
     Content(String),
     ToolCallComplete(ToolCall),
-    Usage(u64),
+    Usage(UsageInfo),
+    #[allow(dead_code)]
     ContextUsage(f64),
 }
 
@@ -101,6 +120,7 @@ impl AwsEventStreamParser {
         events
     }
 
+    #[allow(dead_code)]
     pub fn take_tool_calls(&mut self) -> Vec<ToolCall> {
         if let Some(tc) = self.finalize_tool_call() {
             vec![tc]
@@ -131,10 +151,7 @@ impl AwsEventStreamParser {
                     None
                 }
             }
-            "usage" => data
-                .get("usage")
-                .and_then(|v| v.as_u64())
-                .map(ParsedEvent::Usage),
+            "usage" => parse_usage_event(data).map(ParsedEvent::Usage),
             "context_usage" => data
                 .get("contextUsagePercentage")
                 .and_then(|v| v.as_f64())
@@ -190,6 +207,7 @@ impl AwsEventStreamParser {
                 name,
                 arguments: input_str,
             },
+            truncation_info: None,
         });
     }
 
@@ -218,11 +236,27 @@ impl AwsEventStreamParser {
                     tc.function.arguments = serde_json::to_string(&parsed).unwrap_or("{}".to_string());
                 }
                 Err(_) => {
-                    tracing::warn!(
-                        "Failed to parse tool '{}' arguments: {}",
-                        tc.function.name,
-                        &args[..args.len().min(200)]
-                    );
+                    if let Some(info) = crate::utils::truncation::diagnose_json_truncation(&args) {
+                        if crate::utils::truncation::is_enabled() {
+                            tc.truncation_info = Some(TruncationInfo {
+                                size_bytes: info.size_bytes,
+                                reason: info.reason,
+                            });
+                        } else {
+                            tracing::warn!(
+                                tool = %tc.function.name,
+                                size_bytes = info.size_bytes,
+                                reason = %info.reason,
+                                "Tool call truncated by Kiro API. Set TRUNCATION_RECOVERY=true to auto-notify model."
+                            );
+                        }
+                    } else {
+                        tracing::warn!(
+                            "Failed to parse tool '{}' arguments: {}",
+                            tc.function.name,
+                            &args[..args.len().min(200)]
+                        );
+                    }
                     tc.function.arguments = "{}".to_string();
                 }
             }
@@ -278,6 +312,25 @@ pub fn find_matching_brace(text: &str, start_pos: usize) -> Option<usize> {
         }
     }
 
+    None
+}
+
+fn parse_usage_event(data: &Value) -> Option<UsageInfo> {
+    if let Some(total) = data.get("usage").and_then(|v| v.as_u64()) {
+        let mut info = UsageInfo {
+            total_tokens: total,
+            ..Default::default()
+        };
+        info.input_tokens = data.get("inputTokens").and_then(|v| v.as_u64())
+            .or_else(|| data.get("input_tokens").and_then(|v| v.as_u64()));
+        info.output_tokens = data.get("outputTokens").and_then(|v| v.as_u64())
+            .or_else(|| data.get("output_tokens").and_then(|v| v.as_u64()));
+        info.cache_read_input_tokens = data.get("cacheReadInputTokens").and_then(|v| v.as_u64())
+            .or_else(|| data.get("cache_read_input_tokens").and_then(|v| v.as_u64()));
+        info.cache_creation_input_tokens = data.get("cacheCreationInputTokens").and_then(|v| v.as_u64())
+            .or_else(|| data.get("cache_creation_input_tokens").and_then(|v| v.as_u64()));
+        return Some(info);
+    }
     None
 }
 
@@ -393,7 +446,28 @@ mod tests {
         let chunk = br#"{"usage":42}"#;
         let events = parser.feed(chunk);
         assert_eq!(events.len(), 1);
-        assert!(matches!(events[0], ParsedEvent::Usage(42)));
+        match &events[0] {
+            ParsedEvent::Usage(u) => assert_eq!(u.total_tokens, 42),
+            _ => panic!("Expected Usage event"),
+        }
+    }
+
+    #[test]
+    fn test_usage_event_with_cache_fields() {
+        let mut parser = AwsEventStreamParser::new();
+        let chunk = br#"{"usage":100,"inputTokens":80,"outputTokens":20,"cacheReadInputTokens":60,"cacheCreationInputTokens":10}"#;
+        let events = parser.feed(chunk);
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            ParsedEvent::Usage(u) => {
+                assert_eq!(u.total_tokens, 100);
+                assert_eq!(u.input_tokens, Some(80));
+                assert_eq!(u.output_tokens, Some(20));
+                assert_eq!(u.cache_read_input_tokens, Some(60));
+                assert_eq!(u.cache_creation_input_tokens, Some(10));
+            }
+            _ => panic!("Expected Usage event"),
+        }
     }
 
     #[test]

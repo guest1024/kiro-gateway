@@ -12,7 +12,7 @@ SCENARIOS = {
         '{"content":" "}',
         '{"content":"world"}',
         '{"content":"!"}',
-        '{"usage":42}',
+        '{"usage":42,"inputTokens":10,"outputTokens":32,"cacheReadInputTokens":8,"cacheCreationInputTokens":2}',
     ],
     "tool_call": [
         '{"content":"Let me check"}',
@@ -28,6 +28,10 @@ SCENARIOS = {
         '{"content":"The answer is 42"}',
         '{"usage":20}',
     ],
+    "with_cache": [
+        '{"content":"Cached response"}',
+        '{"usage":100,"inputTokens":80,"outputTokens":20,"cacheReadInputTokens":60,"cacheCreationInputTokens":0}',
+    ],
 }
 
 
@@ -36,6 +40,21 @@ class MockKiroHandler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+    def do_GET(self):
+        if self.path.startswith("/ListAvailableModels"):
+            body = json.dumps({
+                "models": [
+                    {"modelId": "claude-sonnet-4.5"},
+                    {"modelId": "claude-haiku-4.5"},
+                    {"modelId": "claude-sonnet-4"},
+                    {"modelId": "claude-3.7-sonnet"},
+                    {"modelId": "auto"},
+                ]
+            }).encode()
+            self._respond(200, body, "application/json")
+            return
+        self.send_error(404)
 
     def do_POST(self):
         if self.path == "/refreshToken":

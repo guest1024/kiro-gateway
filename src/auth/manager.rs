@@ -127,6 +127,25 @@ impl AuthManager {
             creds_file: Some(path),
         })
     }
+
+    pub fn load_from_sqlite_sync(db_path: PathBuf, region: String) -> Result<Self> {
+        let sqlite_creds = super::sqlite::load_from_sqlite(&db_path, &region)?;
+        let auth_type = if sqlite_creds.credentials.client_id.is_some()
+            && sqlite_creds.credentials.client_secret.is_some()
+        {
+            AuthType::AwsSsoOidc
+        } else {
+            AuthType::KiroDesktop
+        };
+
+        Ok(Self {
+            auth_type,
+            credentials: Arc::new(RwLock::new(sqlite_creds.credentials)),
+            refresh_lock: Arc::new(Mutex::new(())),
+            http_client: Client::new(),
+            creds_file: None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -142,10 +161,9 @@ mod tests {
             None,
             None,
         ).unwrap();
-        
         assert_eq!(manager.auth_type, AuthType::KiroDesktop);
     }
-    
+
     #[tokio::test]
     async fn test_auth_type_detection() {
         let manager = AuthManager::new(
@@ -155,7 +173,36 @@ mod tests {
             Some("client-id".to_string()),
             Some("client-secret".to_string()),
         ).unwrap();
-        
         assert_eq!(manager.auth_type, AuthType::AwsSsoOidc);
+    }
+
+    #[tokio::test]
+    async fn test_credentials_writeback_format() {
+        use tempfile::NamedTempFile;
+        use std::io::Write;
+
+        let initial_json = r#"{"refreshToken":"rt_initial","accessToken":"at_old","expiresAt":"2020-01-01T00:00:00.000Z"}"#;
+        let mut tmp = NamedTempFile::new().unwrap();
+        tmp.write_all(initial_json.as_bytes()).unwrap();
+        let path = tmp.path().to_path_buf();
+
+        let manager = AuthManager::load_from_file(path.clone(), "us-east-1".to_string())
+            .await
+            .unwrap();
+
+        {
+            let mut creds = manager.credentials.write().await;
+            creds.access_token = Some("at_new".to_string());
+            creds.expires_at = Some("2030-01-01T00:00:00.000Z".to_string());
+        }
+        manager.save_credentials(&path).await.unwrap();
+
+        let written = tokio::fs::read_to_string(&path).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&written).unwrap();
+
+        assert_eq!(parsed["refreshToken"], "rt_initial", "refreshToken must be preserved");
+        assert_eq!(parsed["accessToken"], "at_new", "accessToken must be updated");
+        assert_eq!(parsed["expiresAt"], "2030-01-01T00:00:00.000Z", "expiresAt must be updated");
+        assert!(parsed.get("region").is_none(), "region must not be written to file");
     }
 }

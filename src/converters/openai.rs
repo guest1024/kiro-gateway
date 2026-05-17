@@ -4,10 +4,10 @@ use crate::models::{
     unified::{UnifiedMessage, MessageRole, MessageContent, Image},
 };
 use crate::converters::core::preprocess_messages;
-use crate::converters::tools::{sanitize_json_schema, validate_tool_name};
+use crate::converters::tools::{sanitize_json_schema, validate_tool_name, process_long_descriptions};
 use crate::utils::thinking::build_thinking_injection;
+use crate::utils::stable_conversation_id_from_openai;
 use crate::error::{Error, Result};
-use uuid::Uuid;
 use serde_json::Value;
 
 pub fn convert_openai_to_kiro(
@@ -26,16 +26,23 @@ pub fn convert_openai_to_kiro(
             _ => 8000,
         };
         inject_thinking_into_last_user(&mut processed, budget);
+    } else if is_fake_reasoning_enabled() {
+        let budget = fake_reasoning_max_tokens();
+        inject_thinking_into_last_user(&mut processed, budget);
     }
 
-    let conversation_id = Uuid::new_v4().to_string();
+    let conversation_id = stable_conversation_id_from_openai(&request.messages);
     let model_id = request.model.clone();
 
     let (mut current_message, history) = split_messages_for_kiro(processed, &model_id)?;
 
     if let Some(tools) = request.tools.as_ref() {
-        let kiro_tools = build_kiro_tools(tools)?;
+        let (kiro_tools, extra_system) = build_kiro_tools_with_long_desc(tools)?;
         if !kiro_tools.is_empty() {
+            if let Some(extra) = extra_system {
+                let content = current_message.user_input_message.content.clone();
+                current_message.user_input_message.content = format!("{}{}", extra, content);
+            }
             let ctx = current_message
                 .user_input_message
                 .user_input_message_context
@@ -47,17 +54,56 @@ pub fn convert_openai_to_kiro(
         }
     }
 
-    let conversation_state = ConversationState {
-        chat_trigger_type: "MANUAL".to_string(),
-        conversation_id,
-        current_message,
-        history,
-    };
-
     Ok(KiroPayload {
-        conversation_state,
+        conversation_state: ConversationState {
+            chat_trigger_type: "MANUAL".to_string(),
+            conversation_id,
+            current_message,
+            history,
+        },
         profile_arn,
     })
+}
+
+fn build_kiro_tools_with_long_desc(
+    tools: &[OpenAITool],
+) -> Result<(Vec<ToolSpecification>, Option<String>)> {
+    let mut validated = Vec::new();
+    for tool in tools {
+        validate_tool_name(&tool.function.name).map_err(Error::InvalidRequest)?;
+        validated.push((
+            tool.function.name.clone(),
+            tool.function.description.clone().unwrap_or_default(),
+            tool.function.parameters.clone(),
+        ));
+    }
+
+    let name_desc: Vec<(String, String)> = validated
+        .iter()
+        .map(|(n, d, _)| (n.clone(), d.clone()))
+        .collect();
+
+    let processed = process_long_descriptions(name_desc);
+
+    let kiro_tools: Vec<ToolSpecification> = validated
+        .iter()
+        .zip(processed.descriptions.iter())
+        .map(|((name, _, params), (_, desc))| {
+            let schema = params
+                .as_ref()
+                .map(|p| sanitize_json_schema(p))
+                .unwrap_or(Value::Object(Default::default()));
+            ToolSpecification {
+                tool_specification: ToolSpec {
+                    name: name.clone(),
+                    description: desc.clone(),
+                    input_schema: InputSchema { json: schema },
+                },
+            }
+        })
+        .collect();
+
+    Ok((kiro_tools, processed.extra_system_prompt))
 }
 
 fn inject_thinking_into_last_user(messages: &mut [UnifiedMessage], budget: u32) {
@@ -68,25 +114,16 @@ fn inject_thinking_into_last_user(messages: &mut [UnifiedMessage], budget: u32) 
     }
 }
 
-fn build_kiro_tools(tools: &[OpenAITool]) -> Result<Vec<ToolSpecification>> {
-    let mut result = Vec::new();
-    for tool in tools {
-        let func = &tool.function;
-        validate_tool_name(&func.name)
-            .map_err(Error::InvalidRequest)?;
+fn is_fake_reasoning_enabled() -> bool {
+    let val = std::env::var("FAKE_REASONING").unwrap_or_default().to_lowercase();
+    !matches!(val.as_str(), "" | "false" | "0" | "no" | "disabled" | "off")
+}
 
-        let params = func.parameters.clone().unwrap_or(Value::Object(Default::default()));
-        let sanitized = sanitize_json_schema(&params);
-
-        result.push(ToolSpecification {
-            tool_specification: ToolSpec {
-                name: func.name.clone(),
-                description: func.description.clone().unwrap_or_default(),
-                input_schema: InputSchema { json: sanitized },
-            },
-        });
-    }
-    Ok(result)
+fn fake_reasoning_max_tokens() -> u32 {
+    std::env::var("FAKE_REASONING_MAX_TOKENS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4000)
 }
 
 fn extract_system_prompt(messages: &[ChatMessage]) -> Option<String> {
@@ -336,7 +373,7 @@ mod tests {
                 parameters: None,
             },
         }];
-        assert!(build_kiro_tools(&tools).is_err());
+        assert!(build_kiro_tools_with_long_desc(&tools).is_err());
     }
 
     #[test]
@@ -354,8 +391,9 @@ mod tests {
                 })),
             },
         }];
-        let result = build_kiro_tools(&tools).unwrap();
+        let (result, extra) = build_kiro_tools_with_long_desc(&tools).unwrap();
         assert_eq!(result.len(), 1);
+        assert!(extra.is_none());
         let schema = &result[0].tool_specification.input_schema.json;
         assert!(schema.get("required").is_none());
         assert!(schema.get("additionalProperties").is_none());

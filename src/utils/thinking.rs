@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 
 const OPEN_TAGS: &[&str] = &[
     "<thinking>",
@@ -24,6 +23,7 @@ pub enum ParserState {
 }
 
 #[derive(Debug, Default, Clone)]
+#[allow(dead_code)]
 pub struct ThinkingParseResult {
     pub thinking_content: Option<String>,
     pub regular_content: Option<String>,
@@ -185,9 +185,38 @@ impl Default for ThinkingParser {
 }
 
 pub fn build_thinking_injection(budget_tokens: u32) -> String {
-    format!(
-        "<thinking_mode>enabled</thinking_mode>\n<max_thinking_length>{}</max_thinking_length>\n<thinking_instruction>Think in English for better reasoning quality.</thinking_instruction>\n\n",
+    let cap = std::env::var("FAKE_REASONING_BUDGET_CAP")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(10000);
+
+    let effective_budget = if cap > 0 && budget_tokens > cap {
+        tracing::warn!(
+            requested = budget_tokens,
+            cap = cap,
+            "Thinking budget exceeds cap, using capped value"
+        );
+        cap
+    } else {
         budget_tokens
+    };
+
+    let instruction = "Think in English for better reasoning quality.\n\n\
+        Your thinking process should be thorough and systematic:\n\
+        - First, make sure you fully understand what is being asked\n\
+        - Consider multiple approaches or perspectives when relevant\n\
+        - Think about edge cases, potential issues, and what could go wrong\n\
+        - Challenge your initial assumptions\n\
+        - Verify your reasoning before reaching a conclusion\n\n\
+        After completing your thinking, respond in the same language the user is using in their messages, \
+        or in the language specified in their settings if available.\n\n\
+        Take the time you need. Quality of thought matters more than speed.";
+
+    format!(
+        "<thinking_mode>enabled</thinking_mode>\n\
+        <max_thinking_length>{}</max_thinking_length>\n\
+        <thinking_instruction>{}</thinking_instruction>\n\n",
+        effective_budget, instruction
     )
 }
 
@@ -257,5 +286,34 @@ mod tests {
         let f = p.finalize();
         assert!(f.thinking_content.is_some());
         assert!(f.is_last_thinking_chunk);
+    }
+}
+
+#[allow(dead_code)]
+pub fn get_fake_reasoning_handling() -> &'static str {
+    match std::env::var("FAKE_REASONING_HANDLING").as_deref() {
+        Ok("remove") => "remove",
+        Ok("pass") => "pass",
+        Ok("strip_tags") => "strip_tags",
+        _ => "as_reasoning_content",
+    }
+}
+
+#[allow(dead_code)]
+pub fn apply_reasoning_handling(
+    thinking: Option<String>,
+    handling: &str,
+) -> (Option<String>, Option<String>) {
+    let Some(content) = thinking else {
+        return (None, None);
+    };
+    if content.is_empty() {
+        return (None, None);
+    }
+    match handling {
+        "remove" => (None, None),
+        "pass" => (None, Some(format!("<thinking>{}</thinking>", content))),
+        "strip_tags" => (None, Some(content)),
+        _ => (Some(content), None),
     }
 }

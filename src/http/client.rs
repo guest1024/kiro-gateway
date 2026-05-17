@@ -8,8 +8,31 @@ use serde::Serialize;
 const MAX_RETRIES: u32 = 3;
 const FIRST_TOKEN_MAX_RETRIES: u32 = 3;
 const FIRST_TOKEN_TIMEOUT_SECS: u64 = 15;
-const STREAMING_READ_TIMEOUT_SECS: u64 = 60;
+const STREAMING_READ_TIMEOUT_SECS: u64 = 300;
 const REQUEST_TIMEOUT_SECS: u64 = 120;
+
+fn first_token_timeout_secs() -> u64 {
+    std::env::var("FIRST_TOKEN_TIMEOUT")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|v| v as u64)
+        .unwrap_or(FIRST_TOKEN_TIMEOUT_SECS)
+}
+
+fn streaming_read_timeout_secs() -> u64 {
+    std::env::var("STREAMING_READ_TIMEOUT")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|v| v as u64)
+        .unwrap_or(STREAMING_READ_TIMEOUT_SECS)
+}
+
+fn first_token_max_retries() -> u32 {
+    std::env::var("FIRST_TOKEN_MAX_RETRIES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(FIRST_TOKEN_MAX_RETRIES)
+}
 const KIRO_API_BASE: &str = "https://q.{region}.amazonaws.com";
 
 pub struct KiroHttpClient {
@@ -18,6 +41,23 @@ pub struct KiroHttpClient {
     region: String,
     base_url_override: Option<String>,
     proxy_url: Option<String>,
+    user_agent: String,
+}
+
+fn machine_fingerprint() -> String {
+    use sha2::{Digest, Sha256};
+    let hostname = std::env::var("HOSTNAME")
+        .or_else(|_| {
+            std::fs::read_to_string("/etc/hostname")
+                .map(|s| s.trim().to_string())
+        })
+        .unwrap_or_else(|_| "unknown".to_string());
+    let username = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "kiro".to_string());
+    let unique = format!("{}-{}-kiro-gateway", hostname, username);
+    let digest = Sha256::digest(unique.as_bytes());
+    format!("{:x}", digest)
 }
 
 impl KiroHttpClient {
@@ -46,6 +86,11 @@ impl KiroHttpClient {
             .map_err(|e| Error::Internal(format!("Failed to create HTTP client: {}", e)))?;
 
         let base_url_override = std::env::var("KIRO_API_BASE_URL").ok();
+        let fingerprint = machine_fingerprint();
+        let user_agent = format!(
+            "aws-sdk-js/1.0.27 ua/2.1 os/linux lang/rust api/codewhispererstreaming#1.0.27 m/E KiroIDE-0.7.45-{}",
+            &fingerprint[..16]
+        );
 
         Ok(Self {
             shared_client,
@@ -53,6 +98,7 @@ impl KiroHttpClient {
             region,
             base_url_override,
             proxy_url,
+            user_agent,
         })
     }
 
@@ -65,12 +111,18 @@ impl KiroHttpClient {
 
         for attempt in 0..MAX_RETRIES {
             let token = self.auth_manager.get_valid_token().await?;
+            let invocation_id = uuid::Uuid::new_v4().to_string();
 
             let response = self
                 .shared_client
                 .post(&url)
                 .bearer_auth(&token)
+                .header("User-Agent", &self.user_agent)
+                .header("x-amz-user-agent", &self.user_agent)
                 .header("x-amzn-codewhisperer-optout", "true")
+                .header("x-amzn-kiro-agent-mode", "vibe")
+                .header("amz-sdk-invocation-id", &invocation_id)
+                .header("amz-sdk-request", "attempt=1; max=3")
                 .header("Content-Type", "application/json")
                 .json(payload)
                 .send()
@@ -113,11 +165,9 @@ impl KiroHttpClient {
                             continue;
                         }
                         _ => {
+                            let status_u16 = status.as_u16();
                             let body = resp.text().await.unwrap_or_default();
-                            return Err(Error::KiroApi {
-                                status: status.as_u16(),
-                                message: body,
-                            });
+                            return Err(crate::kiro_errors::enhance_kiro_error(status_u16, &body));
                         }
                     }
                 }
@@ -151,11 +201,11 @@ impl KiroHttpClient {
     ) -> Result<Response> {
         let url = self.build_url(endpoint);
 
-        for attempt in 0..FIRST_TOKEN_MAX_RETRIES {
+        for attempt in 0..first_token_max_retries() {
             let token = self.auth_manager.get_valid_token().await?;
 
             let mut builder = Client::builder()
-                .timeout(Duration::from_secs(STREAMING_READ_TIMEOUT_SECS))
+                .timeout(Duration::from_secs(streaming_read_timeout_secs()))
                 .pool_max_idle_per_host(0);
 
             if let Some(ref p) = self.proxy_url {
@@ -168,10 +218,16 @@ impl KiroHttpClient {
                 .build()
                 .map_err(|e| Error::Internal(format!("Failed to build streaming client: {}", e)))?;
 
+            let invocation_id = uuid::Uuid::new_v4().to_string();
             let send_result = per_request_client
                 .post(&url)
                 .bearer_auth(&token)
+                .header("User-Agent", &self.user_agent)
+                .header("x-amz-user-agent", &self.user_agent)
                 .header("x-amzn-codewhisperer-optout", "true")
+                .header("x-amzn-kiro-agent-mode", "vibe")
+                .header("amz-sdk-invocation-id", &invocation_id)
+                .header("amz-sdk-request", "attempt=1; max=3")
                 .header("Content-Type", "application/json")
                 .json(payload)
                 .send()
@@ -233,7 +289,7 @@ impl KiroHttpClient {
     }
 
     pub fn first_token_timeout() -> Duration {
-        Duration::from_secs(FIRST_TOKEN_TIMEOUT_SECS)
+        Duration::from_secs(first_token_timeout_secs())
     }
 
     fn build_url(&self, endpoint: &str) -> String {

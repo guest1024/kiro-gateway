@@ -81,6 +81,7 @@ pub fn create_tool_use_input_delta_event(index: u32, partial_json: &str) -> Byte
     Bytes::from(format!("event: content_block_delta\ndata: {}\n\n", payload))
 }
 
+#[allow(dead_code)]
 pub fn convert_event_to_anthropic_sse(
     event: &ParsedEvent,
 ) -> Option<Bytes> {
@@ -108,15 +109,36 @@ pub fn create_content_block_stop_event(index: u32) -> Bytes {
     Bytes::from(format!("event: content_block_stop\ndata: {}\n\n", payload))
 }
 
+#[allow(dead_code)]
 pub fn create_message_delta_event(
     stop_reason: &str,
     input_tokens: u32,
     output_tokens: u32,
 ) -> Bytes {
+    create_message_delta_event_with_cache(stop_reason, input_tokens, output_tokens, None, None)
+}
+
+pub fn create_message_delta_event_with_cache(
+    stop_reason: &str,
+    input_tokens: u32,
+    output_tokens: u32,
+    cache_read: Option<u32>,
+    cache_creation: Option<u32>,
+) -> Bytes {
+    let mut usage = serde_json::json!({
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+    });
+    if let Some(v) = cache_read {
+        usage["cache_read_input_tokens"] = serde_json::json!(v);
+    }
+    if let Some(v) = cache_creation {
+        usage["cache_creation_input_tokens"] = serde_json::json!(v);
+    }
     let payload = json!({
         "type": "message_delta",
         "delta": {"stop_reason": stop_reason, "stop_sequence": null},
-        "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens}
+        "usage": usage
     });
     Bytes::from(format!("event: message_delta\ndata: {}\n\n", payload))
 }
@@ -126,6 +148,7 @@ pub fn create_message_stop_event() -> Bytes {
     Bytes::from(format!("event: message_stop\ndata: {}\n\n", payload))
 }
 
+#[allow(dead_code)]
 pub fn create_ping_event() -> Bytes {
     let payload = json!({"type": "ping"});
     Bytes::from(format!("event: ping\ndata: {}\n\n", payload))
