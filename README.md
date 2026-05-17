@@ -409,6 +409,65 @@ DEBUG_MODE=errors
 
 ---
 
+## 📊 监控
+
+`GET /metrics` 端点（**不鉴权**，方便内网 Prometheus / VictoriaMetrics / Grafana Agent 直接抓）输出 Prometheus exposition v0 格式。
+
+### 指标清单
+
+全部带 `kiro_gateway_` 前缀。
+
+| 指标 | 类型 | 标签 | 用途 |
+|------|------|------|------|
+| `http_requests_total` | counter | route, status_class | 网关入口请求数 |
+| `http_request_duration_seconds` | histogram | route | 网关入口耗时（含直方图分位） |
+| `first_token_latency_seconds` | histogram | route | 流式接口首字节延迟 |
+| `upstream_requests_total` | counter | status_class, mode | 上游 Kiro 调用结果（streaming / non_streaming） |
+| `upstream_retries_total` | counter | reason, mode | 上游重试（403 / 429 / 5xx / timeout） |
+| `token_refresh_total` | counter | outcome, auth_type | refresh token 成败（按认证方式分） |
+| `payload_trim_total` | counter | strategy | 自动截断触发次数（tokens / bytes） |
+| `payload_trim_dropped_entries` | counter | strategy | 被截断丢弃的历史条目总数 |
+
+### Prometheus 抓取示例
+
+```yaml
+scrape_configs:
+  - job_name: kiro-gateway
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['kiro-gateway:8000']
+```
+
+### 推荐 Grafana 面板查询
+
+```promql
+# 入口请求 QPS（按状态码类）
+sum by (status_class) (rate(kiro_gateway_http_requests_total[1m]))
+
+# 流式首字节延迟 p95（按路由）
+histogram_quantile(0.95,
+  sum by (route, le) (rate(kiro_gateway_first_token_latency_seconds_bucket[5m])))
+
+# 上游重试速率（按原因）
+sum by (reason) (rate(kiro_gateway_upstream_retries_total[5m]))
+
+# Token refresh 失败比例（高了说明凭证有问题）
+sum(rate(kiro_gateway_token_refresh_total{outcome="failure"}[5m]))
+  / sum(rate(kiro_gateway_token_refresh_total[5m]))
+
+# 自动截断每分钟触发次数（高了说明客户端对话过长）
+sum by (strategy) (rate(kiro_gateway_payload_trim_total[1m]))
+```
+
+### 安全提醒
+
+`/metrics` 不鉴权，**不要直接暴露在公网**。常见做法：
+- 只绑内网 IP（`HOST=10.x.x.x` 或 `HOST=127.0.0.1` + 反代）
+- 反代层（nginx / traefik）按 IP 白名单
+- 容器编排里只让监控网络能访问 8000 端口
+
+---
+
 ## ✅ 验证
 
 所有命令都在仓库根目录跑：
