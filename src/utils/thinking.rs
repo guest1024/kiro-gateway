@@ -322,4 +322,83 @@ mod tests {
         assert!(f.thinking_content.is_some());
         assert!(f.is_last_thinking_chunk);
     }
+
+    fn collect_text(parser: &mut ThinkingParser, chunks: &[&str]) -> (String, String) {
+        let mut regular = String::new();
+        let mut thinking = String::new();
+        for c in chunks {
+            let r = parser.feed(c);
+            if let Some(t) = r.thinking_content {
+                thinking.push_str(&t);
+            }
+            if let Some(rc) = r.regular_content {
+                regular.push_str(&rc);
+            }
+        }
+        let f = parser.finalize();
+        if let Some(t) = f.thinking_content {
+            thinking.push_str(&t);
+        }
+        if let Some(rc) = f.regular_content {
+            regular.push_str(&rc);
+        }
+        (regular, thinking)
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: 64,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        #[test]
+        fn proptest_arbitrary_text_never_panics(text in ".{0,512}") {
+            let mut p = ThinkingParser::new();
+            let _ = p.feed(&text);
+            let _ = p.finalize();
+        }
+
+        #[test]
+        fn proptest_chunk_boundary_preserves_total_output(
+            split_at in 0usize..100usize,
+        ) {
+            let payload = "leading text<thinking>middle reasoning</thinking>trailing answer";
+            let split = split_at.min(payload.len());
+
+            let mut whole = ThinkingParser::new();
+            let (whole_reg, whole_think) = collect_text(&mut whole, &[payload]);
+
+            let (left, right) = payload.split_at(split);
+            let mut split_parser = ThinkingParser::new();
+            let (split_reg, split_think) = collect_text(&mut split_parser, &[left, right]);
+
+            proptest::prop_assert_eq!(
+                whole_reg, split_reg,
+                "regular content must be invariant to chunk boundary at {}",
+                split
+            );
+            proptest::prop_assert_eq!(
+                whole_think, split_think,
+                "thinking content must be invariant to chunk boundary at {}",
+                split
+            );
+        }
+
+        #[test]
+        fn proptest_no_thinking_tags_stays_regular(
+            text in "[a-zA-Z0-9 .,!?]{0,200}",
+        ) {
+            let mut p = ThinkingParser::new();
+            let (regular, thinking) = collect_text(&mut p, &[text.as_str()]);
+            proptest::prop_assert!(
+                thinking.is_empty(),
+                "non-tag input must produce no thinking content (got {:?})",
+                thinking
+            );
+            proptest::prop_assert_eq!(
+                regular, text,
+                "non-tag input must round-trip as regular content"
+            );
+        }
+    }
 }
