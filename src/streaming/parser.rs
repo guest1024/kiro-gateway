@@ -487,4 +487,78 @@ mod tests {
         let events = parser.feed(chunk);
         assert_eq!(events.len(), 0);
     }
+
+    fn count_content_events(events: &[ParsedEvent]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, ParsedEvent::Content(_)))
+            .count()
+    }
+
+    fn collect_content(events: &[ParsedEvent]) -> String {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ParsedEvent::Content(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: 64,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        #[test]
+        fn proptest_arbitrary_bytes_never_panic(bytes: Vec<u8>) {
+            let mut parser = AwsEventStreamParser::new();
+            let _ = parser.feed(&bytes);
+            let _ = parser.finalize();
+        }
+
+        #[test]
+        fn proptest_chunk_boundaries_dont_change_content(
+            split_at in 0usize..200usize,
+        ) {
+            let payload = br#"{"content":"hello world"}{"content":"second part"}{"usage":42,"inputTokens":1,"outputTokens":1}"#;
+            let split = split_at.min(payload.len());
+
+            let mut whole = AwsEventStreamParser::new();
+            let whole_events = whole.feed(payload);
+            let whole_text = collect_content(&whole_events);
+
+            let mut split_parser = AwsEventStreamParser::new();
+            let mut split_events = split_parser.feed(&payload[..split]);
+            split_events.extend(split_parser.feed(&payload[split..]));
+            split_events.extend(split_parser.finalize());
+            let split_text = collect_content(&split_events);
+
+            proptest::prop_assert_eq!(
+                whole_text,
+                split_text,
+                "splitting at {} must not change emitted content",
+                split
+            );
+        }
+
+        #[test]
+        fn proptest_repeated_content_dedup(
+            n in 1u8..8u8,
+        ) {
+            let mut parser = AwsEventStreamParser::new();
+            let chunk = br#"{"content":"x"}"#;
+            let mut total_events = 0usize;
+            for _ in 0..n {
+                total_events += count_content_events(&parser.feed(chunk));
+            }
+            proptest::prop_assert!(
+                total_events <= 1,
+                "duplicate consecutive content must dedup to at most 1 event (got {})",
+                total_events
+            );
+        }
+    }
 }
