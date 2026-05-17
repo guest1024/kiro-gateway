@@ -303,6 +303,7 @@ async fn handle_streaming(
     let first_byte_clone = first_byte_received.clone();
 
     let raw_stream = response.bytes_stream();
+    let stream_start = std::time::Instant::now();
 
     let timed_stream = async_stream::stream! {
         use futures::StreamExt;
@@ -316,6 +317,11 @@ async fn handle_streaming(
 
         match first_chunk_result {
             Ok(Some(Ok(chunk))) => {
+                metrics::histogram!(
+                    crate::metrics::FIRST_TOKEN_LATENCY,
+                    "route" => "/v1/chat/completions",
+                )
+                .record(stream_start.elapsed().as_secs_f64());
                 *first_byte_clone.lock().await = true;
                 yield Ok::<bytes::Bytes, std::io::Error>(chunk);
             }

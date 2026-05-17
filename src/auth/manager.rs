@@ -88,8 +88,33 @@ impl AuthManager {
 
         let creds = self.credentials.read().await.clone();
 
+        let auth_kind = match self.auth_type {
+            AuthType::KiroDesktop => "kiro_desktop",
+            AuthType::AwsSsoOidc => "aws_sso_oidc",
+            AuthType::KiroCli => "kiro_cli",
+        };
+
         let (new_token, expires_at) =
-            refresh::refresh_token(&self.http_client, self.auth_type, &creds).await?;
+            match refresh::refresh_token(&self.http_client, self.auth_type, &creds).await {
+                Ok(pair) => {
+                    metrics::counter!(
+                        crate::metrics::TOKEN_REFRESH_TOTAL,
+                        "outcome" => "success",
+                        "auth_type" => auth_kind,
+                    )
+                    .increment(1);
+                    pair
+                }
+                Err(e) => {
+                    metrics::counter!(
+                        crate::metrics::TOKEN_REFRESH_TOTAL,
+                        "outcome" => "failure",
+                        "auth_type" => auth_kind,
+                    )
+                    .increment(1);
+                    return Err(e);
+                }
+            };
 
         {
             let mut creds = self.credentials.write().await;

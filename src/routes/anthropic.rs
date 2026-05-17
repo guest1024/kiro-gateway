@@ -266,6 +266,7 @@ async fn handle_streaming(
     let usage_clone = usage_capture.clone();
 
     let raw_stream = response.bytes_stream();
+    let stream_start = std::time::Instant::now();
     let timed_stream = async_stream::stream! {
         use futures::StreamExt;
         let mut stream = Box::pin(raw_stream);
@@ -276,7 +277,14 @@ async fn handle_streaming(
         ).await;
 
         match first {
-            Ok(Some(Ok(chunk))) => yield Ok::<bytes::Bytes, std::io::Error>(chunk),
+            Ok(Some(Ok(chunk))) => {
+                metrics::histogram!(
+                    crate::metrics::FIRST_TOKEN_LATENCY,
+                    "route" => "/v1/messages",
+                )
+                .record(stream_start.elapsed().as_secs_f64());
+                yield Ok::<bytes::Bytes, std::io::Error>(chunk);
+            }
             Ok(Some(Err(e))) => {
                 yield Err(std::io::Error::other(e.to_string()));
                 return;
