@@ -53,11 +53,11 @@ This is a **reverse engineering project** for Kiro API (Amazon Q Developer). We 
    - Check `tests/README.md` to find the appropriate existing `test_*.py` file for your tests - avoid creating new test files unless adding a completely new module
 
 8. **Code Quality Standards**
-   - All code, comments, docstrings, and variable names must be in English (except for specific cases like Unicode tests or multilingual examples)
-   - Comprehensive docstrings for all functions (Google style with Args/Returns/Raises)
-   - Type hints are mandatory - every function parameter and return value must be typed
-   - Logging at key decision points using loguru (INFO for business logic, DEBUG for technical details, ERROR for failures)
-   - Never use bare `except:` or `except Exception:` - catch specific exceptions and add context
+   - All code, comments, and identifiers must be in English (except specific cases like Unicode tests or multilingual examples)
+   - Comprehensive doc comments (`///`) for public items where intent isn't obvious
+   - Type hints are guaranteed by the Rust type system - leverage enums + `Result` instead of stringly-typed errors
+   - Logging at key decision points using `tracing` (`info!` for business logic, `debug!` for technical details, `error!` for failures)
+   - Never `unwrap()` on a request path - return `Result` and convert at the route boundary
    - Proactive tech debt cleanup - if you see hardcoded values or duplicated code, extract it immediately (constants, functions, modules)
    - No placeholders - every function must be complete and production-ready when committed
 
@@ -113,82 +113,64 @@ When debugging this error, systematic testing is required to identify the actual
 
 ## Project Overview
 
-**Kiro Gateway** is a Python FastAPI proxy server that provides OpenAI-compatible and Anthropic-compatible APIs for Kiro (Amazon Q Developer / AWS CodeWhisperer). It translates requests between different API formats and handles authentication, streaming, model resolution, and error handling.
+**Kiro Gateway** is a Rust (Axum + Tokio) proxy server that provides OpenAI-compatible and Anthropic-compatible APIs for Kiro (Amazon Q Developer / AWS CodeWhisperer). It translates requests between different API formats and handles authentication, streaming, model resolution, and error handling.
 
-- **Language**: Python 3.10+
-- **Framework**: FastAPI with uvicorn
+- **Language**: Rust 1.75+
+- **Framework**: Axum (Tokio + Tower stack)
+- **HTTP Client**: reqwest
 - **License**: AGPL-3.0
-- **Main Entry Point**: `main.py`
-- **Package**: `kiro/` directory
+- **Main Entry Point**: `src/main.rs`
+- **Crate**: `kiro-gateway` (binary)
+- **History**: Originally a Python FastAPI project. The full Python rewrite history lives in git up to commit `c1e2a96 upgrade to rust`. Architecture & protocol notes still refer to Python source as the original reference, but the runtime is Rust-only.
 
 ## Essential Commands
 
 ### Running the Server
 
 ```bash
-# Default (host: 0.0.0.0, port: 8000)
-python main.py
+cargo build --release
+./target/release/kiro-gateway
 
-# Custom port
-python main.py --port 9000
+PORT=9000 ./target/release/kiro-gateway
+HOST=127.0.0.1 PORT=9000 ./target/release/kiro-gateway
 
-# Custom host and port
-python main.py --host 127.0.0.1 --port 9000
-
-# Using uvicorn directly
-uvicorn main:app --host 0.0.0.0 --port 8000
+cargo run --release
 ```
 
 ### Testing
 
 ```bash
-# Run all tests
-pytest
+cargo test --bin kiro-gateway
+cargo test --bin kiro-gateway -- --nocapture
+cargo test --bin kiro-gateway streaming::parser
+cargo test --bin kiro-gateway test_token_refresh_success
 
-# Run with verbose output
-pytest -v
+cargo build --release && cargo test --bin kiro-gateway --release
 
-# Run specific test file
-pytest tests/unit/test_auth_manager.py -v
-
-# Run specific test
-pytest tests/unit/test_auth_manager.py::TestKiroAuthManagerInitialization::test_initialization_stores_credentials -v
-
-# Run only unit tests
-pytest tests/unit/ -v
-
-# Run only integration tests
-pytest tests/integration/ -v
-
-# Stop on first failure
-pytest -x
-
-# Show local variables on errors
-pytest -l
-
-# Run with coverage
-pip install pytest-cov
-pytest --cov=kiro --cov-report=html
+cargo clippy --bin kiro-gateway --all-targets -- -D warnings
+cargo fmt --all -- --check
 ```
 
 ### Dependencies
 
 ```bash
-# Install all dependencies
-pip install -r requirements.txt
+rustup install stable
+rustup component add clippy rustfmt
 
-# Main dependencies:
-# - fastapi
-# - uvicorn[standard]
-# - httpx
-# - loguru
-# - requests
-# - python-dotenv
-# - tiktoken
-# - pytest
-# - pytest-asyncio
-# - hypothesis
+cargo build
 ```
+
+Main dependencies (see `Cargo.toml`):
+- `axum` + `tower` + `tower-http` — HTTP server stack
+- `tokio` (full features) — async runtime
+- `reqwest` — HTTP client (rustls + SOCKS support)
+- `serde` / `serde_json` — JSON
+- `tracing` + `tracing-subscriber` — logging
+- `rusqlite` — kiro-cli SQLite credentials
+- `tiktoken-rs` — token estimation
+- `async-stream` + `futures-util` — streaming SSE
+- `dotenvy` — `.env` loading
+- `clap` — CLI args
 
 ### Docker (Containerization)
 
@@ -258,46 +240,67 @@ docker run -d \
 
 ```
 kiro-gateway/
-├── main.py                          # Application entry point
-├── kiro/                            # Main package
-│   ├── __init__.py                  # Package exports
-│   ├── config.py                    # Configuration and constants
-│   ├── auth.py                      # Authentication manager
-│   ├── account_manager.py           # Account system with Circuit Breaker, sticky behavior, lazy init
-│   ├── account_errors.py            # Account error classification
-│   ├── cache.py                     # Model metadata cache
-│   ├── model_resolver.py            # Dynamic model resolution
-│   ├── http_client.py               # HTTP client with retry logic
-│   ├── routes_openai.py             # OpenAI API endpoints
-│   ├── routes_anthropic.py          # Anthropic API endpoints
-│   ├── converters_core.py           # Shared conversion logic
-│   ├── converters_openai.py         # OpenAI format converters
-│   ├── converters_anthropic.py      # Anthropic format converters
-│   ├── streaming_core.py            # Shared streaming logic
-│   ├── streaming_openai.py          # OpenAI streaming
-│   ├── streaming_anthropic.py       # Anthropic streaming
-│   ├── parsers.py                   # AWS SSE stream parsers
-│   ├── thinking_parser.py           # Thinking block parser (FSM)
-│   ├── models_openai.py             # OpenAI Pydantic models
-│   ├── models_anthropic.py          # Anthropic Pydantic models
-│   ├── network_errors.py            # Network error classification
-│   ├── kiro_errors.py               # Kiro API error enhancement
-│   ├── exceptions.py                # Exception handlers
-│   ├── payload_guards.py            # Request payload validation
-│   ├── truncation_state.py          # Truncation state tracking
-│   ├── truncation_recovery.py       # Truncation recovery system
-│   ├── mcp_tools.py                 # MCP tools (web_search)
-│   ├── debug_logger.py              # Debug logging system
-│   ├── debug_middleware.py          # Debug middleware
-│   ├── tokenizer.py                 # Token counting (tiktoken)
-│   └── utils.py                     # Helper utilities
-├── tests/                           # Test suite
-│   ├── conftest.py                  # Shared fixtures
-│   ├── unit/                        # Unit tests
-│   └── integration/                 # Integration tests
+├── Cargo.toml                       # Crate manifest
+├── Cargo.lock
+├── src/
+│   ├── main.rs                      # Application entry point + AppState wiring
+│   ├── config.rs                    # Configuration and constants
+│   ├── error.rs                     # `Error` enum + `Result` alias
+│   ├── auth/
+│   │   ├── mod.rs
+│   │   ├── manager.rs               # AuthManager: token lifecycle
+│   │   ├── refresh.rs               # KiroDesktop / AWS SSO refresh logic
+│   │   ├── sqlite.rs                # kiro-cli SQLite credentials (rusqlite)
+│   │   ├── types.rs                 # AuthType, Credentials
+│   │   └── middleware.rs            # API key verification (axum middleware)
+│   ├── account_manager.rs           # Multi-account Circuit Breaker + Sticky session
+│   ├── account_errors.rs            # Account error classification
+│   ├── http/
+│   │   ├── mod.rs
+│   │   └── client.rs                # KiroHttpClient (per-request stream, retries)
+│   ├── routes/
+│   │   ├── mod.rs
+│   │   ├── health.rs
+│   │   ├── openai.rs                # /v1/chat/completions, /v1/models
+│   │   └── anthropic.rs             # /v1/messages, /v1/messages/count_tokens
+│   ├── converters/
+│   │   ├── mod.rs
+│   │   ├── core.rs                  # UnifiedMessage preprocessing
+│   │   ├── openai.rs                # OpenAI → Kiro
+│   │   ├── anthropic.rs             # Anthropic → Kiro
+│   │   └── tools.rs                 # JSON Schema sanitization, tool name validation
+│   ├── streaming/
+│   │   ├── mod.rs
+│   │   ├── parser.rs                # AWS event stream parser (FSM)
+│   │   ├── openai.rs                # SSE chunks for OpenAI
+│   │   └── anthropic.rs             # content_block events for Anthropic
+│   ├── models/
+│   │   ├── mod.rs
+│   │   ├── openai.rs                # OpenAI request/response types
+│   │   ├── anthropic.rs             # Anthropic request/response types
+│   │   ├── kiro.rs                  # Kiro upstream types
+│   │   └── unified.rs               # UnifiedMessage shared format
+│   ├── utils/
+│   │   ├── mod.rs
+│   │   ├── thinking.rs              # Thinking block FSM extractor
+│   │   ├── conversation_id.rs       # Stable conversation_id hashing
+│   │   └── truncation.rs            # Tool-call truncation helpers
+│   ├── debug_logger.rs              # DEBUG_MODE=errors|all writer
+│   ├── debug_middleware.rs          # Debug middleware
+│   ├── kiro_errors.rs               # Kiro API error enhancement
+│   ├── network_errors.rs            # Network error classification
+│   ├── mcp_tools.rs                 # MCP tools (web_search)
+│   ├── model_resolver.rs            # Dynamic model resolution + cache
+│   ├── payload_guards.rs            # Request payload size guards
+│   ├── tokenizer.rs                 # Token counting (tiktoken-rs + correction factor)
+│   └── truncation_state.rs          # Per-conversation truncation state
+├── tests/
+│   └── mock_kiro_server.py          # E2E mock for streaming/non-streaming scenarios
+├── docs/                            # User docs (multi-language) + dev docs
 ├── .env.example                     # Environment configuration template
-├── requirements.txt                 # Python dependencies
-└── pytest.ini                       # Pytest configuration
+├── docker-compose.yml
+├── Dockerfile                       # Multi-stage Rust build
+└── .github/workflows/docker.yml     # cargo test + cargo build + docker publish
 ```
 
 ## Code Architecture
@@ -306,28 +309,28 @@ kiro-gateway/
 
 The codebase follows a layered architecture:
 
-1. **Routes Layer** (`routes_*.py`): FastAPI endpoints, authentication, request validation
-2. **Converters Layer** (`converters_*.py`): Format translation (OpenAI/Anthropic → Kiro)
-3. **Streaming Layer** (`streaming_*.py`): SSE stream processing (Kiro → OpenAI/Anthropic)
+1. **Routes Layer** (`src/routes/`): Axum endpoints, auth middleware, request validation
+2. **Converters Layer** (`src/converters/`): Format translation (OpenAI/Anthropic → Kiro)
+3. **Streaming Layer** (`src/streaming/`): SSE stream processing (Kiro → OpenAI/Anthropic)
 4. **Core Services**: Auth, HTTP client, model resolution, caching
-5. **Parsers**: AWS event stream parsing, thinking block extraction
-6. **Models**: Pydantic models for validation
+5. **Parsers**: AWS event stream parsing (`src/streaming/parser.rs`), thinking block extraction (`src/utils/thinking.rs`)
+6. **Models**: serde structs in `src/models/` for serialization
 
 ### Key Components
 
-#### Authentication (`auth.py`)
+#### Authentication (`src/auth/`)
 
-- **KiroAuthManager**: Manages token lifecycle
+- **`AuthManager`**: Manages token lifecycle (`src/auth/manager.rs`)
 - Supports multiple auth methods:
-  - JSON credentials file (Kiro IDE)
+  - JSON credentials file (Kiro IDE / Enterprise)
   - Environment variables (refresh token)
-  - SQLite database (kiro-cli)
-  - AWS SSO OIDC (Builder ID, Enterprise)
-- Auto-detects auth type based on credentials
-- Thread-safe token refresh with asyncio.Lock
-- Automatic refresh before expiration
+  - SQLite database (kiro-cli) — `src/auth/sqlite.rs`
+  - AWS SSO OIDC refresh
+- Auto-detects auth type based on credentials shape
+- Thread-safe refresh via `tokio::sync::Mutex`
+- Automatic refresh before expiration (default threshold: 600s)
 
-#### Model Resolution (`model_resolver.py`)
+#### Model Resolution (`src/model_resolver.rs`)
 
 4-layer resolution pipeline:
 1. **Normalize Name**: Convert client formats to Kiro format (dashes→dots, strip dates)
@@ -337,34 +340,36 @@ The codebase follows a layered architecture:
 
 Key principle: **We are a gateway, not a gatekeeper**. Kiro API is the final arbiter.
 
-#### HTTP Client (`http_client.py`)
+#### HTTP Client (`src/http/client.rs`)
 
-- **KiroHttpClient**: HTTP client with automatic retry logic
+- **`KiroHttpClient`**: HTTP client with automatic retry logic
 - Handles errors:
   - 403: Automatic token refresh and retry
   - 429: Exponential backoff
   - 5xx: Exponential backoff
   - Timeouts: Exponential backoff
-- Supports per-request clients (for streaming) and shared clients (for connection pooling)
+- Per-request `reqwest::Client` for streaming (prevents CLOSE_WAIT leaks)
+- Shared client for non-streaming requests (connection pooling)
 - Network error classification with user-friendly messages
 
-#### Streaming (`streaming_*.py`)
+#### Streaming (`src/streaming/`)
 
-- Parses AWS event stream format
-- Converts to OpenAI or Anthropic SSE format
-- Handles thinking blocks (extended thinking mode)
-- First token timeout with retry logic
+- Parses AWS event stream format (`parser.rs`)
+- Converts to OpenAI (`openai.rs`) or Anthropic (`anthropic.rs`) SSE format
+- Handles thinking blocks (extended thinking mode) via `src/utils/thinking.rs`
+- First-token timeout (15s) with retry logic in `src/routes/*.rs`
 - Tool call parsing and deduplication
 
-#### Converters (`converters_*.py`)
+#### Converters (`src/converters/`)
 
-- **Core Layer** (`converters_core.py`): Shared logic for both APIs
-  - UnifiedMessage format
+- **Core Layer** (`core.rs`): Shared logic for both APIs
+  - `UnifiedMessage` format
   - Tool processing and sanitization
   - Message merging
   - Kiro payload building
-- **OpenAI Adapter** (`converters_openai.py`): OpenAI → Kiro
-- **Anthropic Adapter** (`converters_anthropic.py`): Anthropic → Kiro
+- **OpenAI Adapter** (`openai.rs`): OpenAI → Kiro
+- **Anthropic Adapter** (`anthropic.rs`): Anthropic → Kiro
+- **Tool sanitizer** (`tools.rs`): strips `required:[]` / `additionalProperties`, enforces 64-char tool names
 
 ## Code Conventions
 
@@ -375,150 +380,128 @@ Key principle: **We are a gateway, not a gatekeeper**. Kiro API is the final arb
 - **Constants**: `UPPER_SNAKE_CASE`
 - **Private members**: `_leading_underscore`
 
-### Type Hints
+### Doc Comments
 
-Always use type hints:
+Use Rust doc comments (`///`) for public items where intent isn't obvious from the name:
 
-```python
-def extract_text_content(content: Any) -> str:
-    """Extract text from various content formats."""
-    pass
-
-async def refresh_token(self) -> str:
-    """Refresh access token."""
-    pass
-```
-
-### Docstrings
-
-Use Google-style docstrings with Args/Returns sections:
-
-```python
-def normalize_model_name(name: str) -> str:
-    """
-    Normalize client model name to Kiro format.
-    
-    Transformations applied:
-    1. claude-haiku-4-5 → claude-haiku-4.5 (dash to dot for minor version)
-    2. claude-haiku-4-5-20251001 → claude-haiku-4.5 (strip date suffix)
-    
-    Args:
-        name: External model name from client
-    
-    Returns:
-        Normalized model name in Kiro format
-    
-    Examples:
-        >>> normalize_model_name("claude-haiku-4-5-20251001")
-        'claude-haiku-4.5'
-    """
-    pass
+```rust
+/// Normalize client model name to Kiro format.
+///
+/// Transformations applied:
+/// 1. `claude-haiku-4-5` → `claude-haiku-4.5` (dash to dot for minor version)
+/// 2. `claude-haiku-4-5-20251001` → `claude-haiku-4.5` (strip date suffix)
+pub fn normalize_model_name(name: &str) -> String {
+    // ...
+}
 ```
 
 ### Logging
 
-Use loguru for all logging:
+Use the `tracing` crate for all logging:
 
-```python
-from loguru import logger
+```rust
+use tracing::{info, warn, error, debug};
 
-logger.info("Server starting...")
-logger.warning("Token expiring soon")
-logger.error(f"Failed to refresh token: {e}")
-logger.debug(f"Request payload: {payload}")
+info!("Server starting...");
+warn!("Token expiring soon");
+error!(error = %e, "Failed to refresh token");
+debug!(?payload, "Request payload");
 ```
 
 Log levels:
-- `DEBUG`: Detailed diagnostic information
-- `INFO`: General informational messages
-- `WARNING`: Warning messages (non-critical issues)
-- `ERROR`: Error messages (failures)
+- `debug!`: Detailed diagnostic information
+- `info!`: General informational messages
+- `warn!`: Warning messages (non-critical issues)
+- `error!`: Error messages (failures)
 
 ### Error Handling
 
-```python
-from fastapi import HTTPException
+Use the project `Error` enum + `Result` alias from `src/error.rs`:
 
-# For API errors
-raise HTTPException(status_code=401, detail="Invalid API Key")
+```rust
+use crate::error::{Error, Result};
 
-# For internal errors with logging
-try:
-    result = await some_operation()
-except Exception as e:
-    logger.error(f"Operation failed: {e}")
-    raise HTTPException(status_code=500, detail="Internal server error")
+pub async fn refresh_token(&self) -> Result<String> {
+    let response = self.client.post(&url).send().await
+        .map_err(Error::Http)?;
+
+    if !response.status().is_success() {
+        return Err(Error::Auth(format!(
+            "Token refresh failed: {}",
+            response.status()
+        )));
+    }
+
+    let body: TokenResponse = response.json().await.map_err(Error::Http)?;
+    Ok(body.access_token)
+}
 ```
+
+Convert errors at the route layer with `IntoResponse`. Never `unwrap()` on a request path.
 
 ### Async/Await
 
-All I/O operations are async:
+All I/O is async via Tokio:
 
-```python
-async def fetch_models(self) -> List[str]:
-    """Fetch available models from Kiro API."""
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url)
-        return response.json()
+```rust
+pub async fn fetch_models(&self) -> Result<Vec<String>> {
+    let response = self.client.get(&url).send().await?;
+    let models: Vec<String> = response.json().await?;
+    Ok(models)
+}
 ```
 
 ## Testing Philosophy
 
-### Complete Network Isolation
+### Network Isolation via Base-URL Override
 
-**Critical**: All tests MUST be completely isolated from the network.
+Tests don't need a global network blocker — `reqwest` doesn't auto-mock — so streaming/network tests should:
 
-- Global fixture `block_all_network_calls` in `tests/conftest.py` blocks all httpx requests
-- Any attempt to make real network calls will fail the test
-- All external services are mocked
+- Use `KIRO_API_BASE_URL` / `KIRO_AUTH_BASE_URL` to point at a mock (`tests/mock_kiro_server.py` or in-process httpmock).
+- Pure logic tests (parsers, converters, FSM) take literal byte buffers and don't touch the network at all.
 
 ### Test Structure
 
-Tests follow the **Arrange-Act-Assert** pattern:
+Tests follow the **Arrange-Act-Assert** pattern, colocated with the module under test in `#[cfg(test)] mod tests`:
 
-```python
-@pytest.mark.asyncio
-async def test_token_refresh_success(mock_env_vars, mock_kiro_token_response):
-    """
-    Test successful token refresh.
-    
-    What it does: Verifies that KiroAuthManager correctly refreshes tokens
-    Purpose: Ensure token lifecycle management works correctly
-    """
-    # Arrange
-    auth_manager = KiroAuthManager()
-    mock_response = mock_kiro_token_response(expires_in=3600)
-    
-    # Act
-    with patch("httpx.AsyncClient.post") as mock_post:
-        mock_post.return_value.json.return_value = mock_response
-        token = await auth_manager.get_valid_token()
-    
-    # Assert
-    assert token == mock_response["accessToken"]
-    assert auth_manager._access_token == token
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_token_refresh_success() {
+        // Arrange
+        let server = mockito::Server::new_async().await;
+        let _m = server.mock("POST", "/refreshToken")
+            .with_status(200)
+            .with_body(r#"{"accessToken":"abc","expiresIn":3600}"#)
+            .create_async().await;
+
+        std::env::set_var("KIRO_AUTH_BASE_URL", server.url());
+        let manager = AuthManager::new(/* ... */).unwrap();
+
+        // Act
+        let token = manager.get_valid_token().await.unwrap();
+
+        // Assert
+        assert_eq!(token, "abc");
+    }
+}
 ```
 
 ### Test Organization
 
-- **Unit tests** (`tests/unit/`): Test individual functions/classes in isolation
-- **Integration tests** (`tests/integration/`): Test component interactions
-- Test classes: `Test*Success`, `Test*Errors`, `Test*EdgeCases`
+- **Unit tests**: Colocated with module, e.g. `src/streaming/parser.rs::tests`
+- **Integration**: `tests/mock_kiro_server.py` driven by `cargo run` against `KIRO_API_BASE_URL`
 - Test names: `test_<what_it_does>_<expected_result>`
 
 ### Running Tests
 
-Always run tests after making changes:
-
 ```bash
-# Quick check
-pytest tests/unit/test_<module>.py -v
-
-# Full suite
-pytest -v
-
-# With coverage
-pytest --cov=kiro --cov-report=html
+cargo test --bin kiro-gateway                 # all unit tests
+cargo test --bin kiro-gateway streaming::     # one module
+cargo test --bin kiro-gateway -- --nocapture  # show println!/tracing output
 ```
 
 ## Configuration
@@ -534,23 +517,22 @@ PROXY_API_KEY="my-super-secret-password-123"
 # Authentication (choose one method)
 KIRO_CREDS_FILE="~/.aws/sso/cache/kiro-auth-token.json"  # JSON file
 REFRESH_TOKEN="your_refresh_token"                        # Direct token
-KIRO_CLI_DB_FILE="~/.local/share/kiro-cli/data.sqlite3" # SQLite DB
+KIRO_CLI_DB_FILE="~/.local/share/kiro-cli/data.sqlite3"   # SQLite DB
 
 # Optional
 PROFILE_ARN="arn:aws:codewhisperer:us-east-1:..."
 KIRO_REGION="us-east-1"
-SERVER_HOST="0.0.0.0"
-SERVER_PORT="8000"
-VPN_PROXY_URL="http://127.0.0.1:7890"  # For restricted networks
-
-# Debug logging (off by default)
-DEBUG_MODE="off"  # or "errors" or "all"
+HOST="0.0.0.0"
+PORT="8000"
+VPN_PROXY_URL="http://127.0.0.1:7890"
+DEBUG_MODE="off"        # off | errors | all
+RUST_LOG="info"         # tracing filter
 ```
 
 ### Configuration Priority
 
-1. CLI arguments: `python main.py --port 9000`
-2. Environment variables: `SERVER_PORT=9000`
+1. CLI arguments: `PORT=9000 ./target/release/kiro-gateway`
+2. Environment variables: `PORT=9000`
 3. Default values: `8000`
 
 ## Important Patterns and Gotchas
@@ -559,62 +541,64 @@ DEBUG_MODE="off"  # or "errors" or "all"
 
 **Critical**: Always use per-request clients for streaming to prevent CLOSE_WAIT leaks.
 
-```python
-# ✅ Correct: Per-request client for streaming
-async with httpx.AsyncClient(timeout=timeout) as client:
-    async with client.stream("POST", url, json=payload) as response:
-        async for line in response.aiter_lines():
-            yield line
+```rust
+// ✅ Correct: per-request client for streaming
+let client = reqwest::Client::builder()
+    .pool_max_idle_per_host(0)
+    .build()?;
+let response = client.post(&url).json(&payload).send().await?;
+let mut stream = response.bytes_stream();
+while let Some(chunk) = stream.next().await { /* ... */ }
 
-# ❌ Wrong: Reusing shared client for streaming causes CLOSE_WAIT
+// ❌ Wrong: reusing the shared client for streaming leaks CLOSE_WAIT sockets
 ```
 
 ### 2. Model Name Normalization
 
 Model names are normalized before resolution:
 
-```python
-# Client sends: "claude-haiku-4-5-20251001"
-# Normalized to: "claude-haiku-4.5"
-# Sent to Kiro: "claude-haiku-4.5"
+```text
+Client sends: "claude-haiku-4-5-20251001"
+Normalized to: "claude-haiku-4.5"
+Sent to Kiro:  "claude-haiku-4.5"
 ```
 
 ### 3. Tool Call Parsing
 
 Kiro API may return tool calls in bracket format `[{...}]` instead of proper JSON. The parser handles this:
 
-```python
-# Kiro returns: "[{\"name\":\"get_weather\",\"arguments\":{...}}]"
-# Parser extracts: [{"name": "get_weather", "arguments": {...}}]
+```text
+Kiro returns: "[{\"name\":\"get_weather\",\"arguments\":{...}}]"
+Parser extracts: [{"name": "get_weather", "arguments": {...}}]
 ```
 
 ### 4. Thinking Block Extraction
 
 Extended thinking mode uses a finite state machine (FSM) to extract thinking blocks:
 
-```python
-# Input: "Let me think...<thinking>reasoning here</thinking>The answer is..."
-# Extracted thinking: "reasoning here"
-# Extracted content: "Let me think...The answer is..."
+```text
+Input:               "Let me think...<thinking>reasoning here</thinking>The answer is..."
+Extracted thinking:  "reasoning here"
+Extracted content:   "Let me think...The answer is..."
 ```
 
 ### 5. Network Error Classification
 
 Network errors are classified into user-friendly categories:
 
-```python
-# httpx.ConnectTimeout → "Connection timeout"
-# httpx.ReadTimeout → "Server response timeout"
-# DNS errors → "DNS resolution failed"
+```rust
+// reqwest::Error::is_timeout() → "Connection timeout"
+// reqwest::Error::is_connect() → "DNS resolution failed"
+// upstream 5xx + body parse → "Server response timeout"
 ```
 
 ### 6. Authentication Auto-Detection
 
 Auth type is auto-detected based on credentials:
 
-```python
-# Has clientId/clientSecret → AWS SSO OIDC
-# No clientId/clientSecret → Kiro Desktop Auth
+```text
+Has clientId/clientSecret → AWS SSO OIDC
+No clientId/clientSecret  → Kiro Desktop Auth
 ```
 
 ### 7. Debug Logging Modes
@@ -641,38 +625,37 @@ VPN_PROXY_URL="http://user:pass@proxy:8080" # With auth
 
 ### Adding a New Endpoint
 
-1. Define Pydantic models in `models_*.py`
-2. Add route in `routes_*.py`
-3. Add converter in `converters_*.py`
-4. Add streaming logic in `streaming_*.py`
-5. Write tests in `tests/unit/test_routes_*.py`
+1. Define request/response types in `src/models/openai.rs` or `src/models/anthropic.rs`
+2. Add route handler in `src/routes/openai.rs` or `src/routes/anthropic.rs`
+3. Add format conversion in `src/converters/openai.rs` or `src/converters/anthropic.rs` (and shared logic in `src/converters/core.rs` if needed)
+4. If streaming, extend `src/streaming/openai.rs` / `src/streaming/anthropic.rs`
+5. Add `#[cfg(test)] mod tests` colocated with the new code
 
 ### Adding a New Model
 
-Models are dynamically fetched from Kiro API. To add a hidden model:
+Models are dynamically fetched from Kiro API. To add a hidden model, edit `HIDDEN_MODELS` in `src/config.rs`:
 
-```python
-# In config.py
-HIDDEN_MODELS = [
+```rust
+pub const HIDDEN_MODELS: &[&str] = &[
     "claude-new-model-1.0",
-]
+];
 ```
 
 ### Debugging Issues
 
 1. Enable debug logging: `DEBUG_MODE="errors"` in `.env`
 2. Check `debug_logs/` directory for request/response logs
-3. Run tests: `pytest tests/unit/test_<module>.py -v`
-4. Check application logs (loguru output)
+3. Run tests: `cargo test --bin kiro-gateway <module>`
+4. Run with `RUST_LOG=debug ./target/release/kiro-gateway` for full tracing output
 
 ### Making Changes
 
 1. **Read before editing**: Always view files before modifying
 2. **Follow existing patterns**: Check similar code for style
-3. **Add tests**: Write tests for new functionality
-4. **Run tests**: `pytest -v` before committing
-5. **Check types**: Use type hints throughout
-6. **Document**: Add docstrings with Args/Returns
+3. **Add tests**: Write tests for new functionality (`#[cfg(test)] mod tests`)
+4. **Run tests**: `cargo test --bin kiro-gateway` before committing
+5. **Check types**: Rely on the type system; never use unchecked casts
+6. **Document**: Add `///` doc comments where intent isn't obvious from the name
 
 ## API Endpoints
 
@@ -701,60 +684,27 @@ x-api-key: {PROXY_API_KEY}
 
 ## Dependencies and Imports
 
-### Core Dependencies
+Main dependencies live in `Cargo.toml`. Inside `src/`, modules use Rust path imports:
 
-```python
-# FastAPI
-from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.security import APIKeyHeader
+```rust
+use crate::error::{Error, Result};
+use crate::auth::AuthManager;
+use crate::config::AppConfig;
+use crate::http::client::KiroHttpClient;
+use crate::model_resolver::ModelResolver;
+use crate::converters::{convert_openai_to_kiro, convert_anthropic_to_kiro};
+use crate::streaming::parser::AwsEventStreamParser;
+use crate::streaming::{openai as sse_openai, anthropic as sse_anthropic};
+use crate::utils::thinking::ThinkingParser;
 
-# HTTP client
-import httpx
-
-# Logging
-from loguru import logger
-
-# Environment
-from dotenv import load_dotenv
-import os
-
-# Type hints
-from typing import Any, Dict, List, Optional, Tuple, AsyncGenerator
-
-# Async
-import asyncio
-
-# Pydantic
-from pydantic import BaseModel, Field, validator
-```
-
-### Internal Imports
-
-```python
-# Configuration
-from kiro.config import PROXY_API_KEY, REGION, APP_VERSION
-
-# Auth
-from kiro.auth import KiroAuthManager, AuthType
-
-# Models
-from kiro.models_openai import ChatCompletionRequest, ChatMessage
-from kiro.models_anthropic import AnthropicMessagesRequest
-
-# Converters
-from kiro.converters_openai import build_kiro_payload
-from kiro.converters_anthropic import build_kiro_payload_anthropic
-
-# Streaming
-from kiro.streaming_openai import stream_kiro_to_openai
-from kiro.streaming_anthropic import stream_kiro_to_anthropic
-
-# HTTP client
-from kiro.http_client import KiroHttpClient
-
-# Model resolution
-from kiro.model_resolver import ModelResolver, normalize_model_name
+use axum::{Router, routing::{get, post}, extract::State, Json};
+use axum::response::sse::{Event, Sse};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::{Mutex, RwLock};
+use tracing::{info, warn, error, debug};
+use std::sync::Arc;
 ```
 
 ## Git Workflow
@@ -793,31 +743,31 @@ git commit -m "docs: update configuration examples"
 
 1. **Never log credentials**: Tokens, API keys, passwords
 2. **Sanitize errors**: Don't expose internal details to clients
-3. **Validate input**: Use Pydantic models for all requests
+3. **Validate input**: Use serde-typed structs (`src/models/`) — invalid payloads are rejected at deserialization
 4. **Use HTTPS**: In production, always use HTTPS
-5. **Rate limiting**: Consider adding rate limiting for production
+5. **Rate limiting**: Consider adding rate limiting (e.g. `tower::limit::RateLimitLayer`) for production
 
 ## Performance Considerations
 
-1. **Connection pooling**: Use shared httpx.AsyncClient for non-streaming requests
-2. **Per-request clients**: Use per-request clients for streaming to prevent leaks
-3. **Async everywhere**: All I/O operations are async
+1. **Connection pooling**: Reuse the shared `reqwest::Client` for non-streaming requests
+2. **Per-request clients**: Use a per-request `reqwest::Client` (with `pool_max_idle_per_host(0)`) for streaming to prevent CLOSE_WAIT leaks
+3. **Async everywhere**: All I/O operations run on Tokio
 4. **Caching**: Model metadata is cached to reduce API calls
-5. **Streaming**: Use streaming for large responses to reduce memory usage
+5. **Streaming**: Use streaming (`async_stream` + axum SSE) for large responses to reduce memory pressure
 
 ## Troubleshooting
 
 ### Tests Failing
 
 ```bash
-# Check if dependencies are installed
-pip install -r requirements.txt
+# Make sure the toolchain is installed
+rustup install stable
 
 # Run specific test with verbose output
-pytest tests/unit/test_<module>.py::test_<name> -v -s
+cargo test --bin kiro-gateway test_<name> -- --nocapture
 
-# Check for network isolation violations
-# All tests should pass without internet connection
+# Tests use base-URL overrides for network isolation; pure logic tests touch
+# no network at all.
 ```
 
 ### Server Not Starting
@@ -827,10 +777,10 @@ pytest tests/unit/test_<module>.py::test_<name> -v -s
 lsof -i :8000  # Linux/macOS
 netstat -ano | findstr :8000  # Windows
 
-# Use different port
-python main.py --port 9000
+# Use a different port
+PORT=9000 ./target/release/kiro-gateway
 
-# Check environment variables
+# Inspect environment variables
 cat .env
 ```
 
@@ -845,35 +795,35 @@ echo $REFRESH_TOKEN
 echo $KIRO_CREDS_FILE
 
 # Enable debug logging
-DEBUG_MODE="errors" python main.py
+DEBUG_MODE="errors" RUST_LOG=debug ./target/release/kiro-gateway
 ```
 
 ## Resources
 
 - **README.md**: User-facing documentation
-- **tests/README.md**: Testing documentation
+- **docs/dev/**: Developer documentation (architecture, handoff, protocol notes)
 - **.env.example**: Configuration template
 - **GitHub Issues**: https://github.com/jwadow/kiro-gateway/issues
 
 ## Summary
 
-Kiro Gateway is a well-architected Python FastAPI application with:
+Kiro Gateway is a Rust (Axum + Tokio) proxy:
 
 - ✅ Modular design with clear separation of concerns
-- ✅ Comprehensive test suite with complete network isolation
-- ✅ Type hints and docstrings throughout
-- ✅ Async/await for all I/O operations
-- ✅ Automatic retry logic and error handling
-- ✅ Dynamic model resolution
-- ✅ Multiple authentication methods
-- ✅ Streaming support for both OpenAI and Anthropic APIs
-- ✅ Debug logging system
+- ✅ 124+ unit tests colocated with each module
+- ✅ Doc comments on public API surfaces; idiomatic enums + `Result`
+- ✅ Async/await across the entire I/O surface (Tokio)
+- ✅ Automatic retry logic and error handling (403/429/5xx)
+- ✅ Dynamic model resolution + cache
+- ✅ Multiple authentication methods (Kiro Desktop / refresh token / kiro-cli SQLite / AWS SSO refresh)
+- ✅ Streaming support for both OpenAI and Anthropic APIs (per-request client, first-token timeout)
+- ✅ Debug logging system (DEBUG_MODE=errors|all)
 - ✅ VPN/Proxy support for restricted networks
 
 When working in this codebase:
 1. **Read before editing** - Always view files first
 2. **Follow patterns** - Check similar code for style
-3. **Test everything** - Run `pytest -v` after changes
-4. **Use type hints** - Always add type annotations
-5. **Document changes** - Add docstrings with Args/Returns
-6. **Isolate tests** - Never make real network calls in tests
+3. **Test everything** - Run `cargo test --bin kiro-gateway` after changes
+4. **Type-safe** - Lean on the type system; no unchecked casts on the request path
+5. **Document changes** - Add `///` doc comments where intent isn't obvious
+6. **Isolate tests** - Use `KIRO_API_BASE_URL` / `KIRO_AUTH_BASE_URL` overrides instead of real network calls

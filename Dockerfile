@@ -1,45 +1,46 @@
-# Kiro Gateway - Docker Image
-# Optimized single-stage build
+# Kiro Gateway (Rust) - Multi-stage Docker build
+# Stage 1: Build
+FROM rust:1.75-slim-bookworm AS builder
 
-FROM python:3.10-slim
+RUN apt-get update && apt-get install -y \
+    libssl-dev \
+    pkg-config \
+    libsqlite3-dev \
+    && rm -rf /var/lib/apt/lists/*
 
-# Set environment variables
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /build
 
-# Create non-root user for security
-RUN groupadd -r kiro && useradd -r -g kiro kiro
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs
+RUN cargo build --release 2>/dev/null; rm -rf src
 
-# Set working directory and give ownership to kiro user
+COPY src ./src
+RUN touch src/main.rs && cargo build --release
+
+# Stage 2: Runtime
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y \
+    libssl3 \
+    libsqlite3-0 \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd -r kiro && useradd -r -g kiro -d /app kiro
+
 WORKDIR /app
 RUN chown kiro:kiro /app
 
-# Install dependencies first (better layer caching)
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=builder /build/target/release/kiro-gateway /usr/local/bin/kiro-gateway
 
-# Copy application code
-COPY --chown=kiro:kiro . .
-
-# Remove runtime files that should not be in image
-# (in case they were copied from build context or cache)
-RUN rm -f credentials.json state.json
-
-# Create directory for debug logs with proper permissions
 RUN mkdir -p debug_logs && chown -R kiro:kiro debug_logs
 
-# Switch to non-root user
 USER kiro
 
-# Expose port
 EXPOSE 8000
 
-# Health check
-# Using httpx (our main HTTP library) instead of requests
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import httpx; httpx.get('http://localhost:8000/health', timeout=5)"
+    CMD curl -sf http://localhost:8000/health || exit 1
 
-# Run the application
-CMD ["python", "main.py"]
+CMD ["kiro-gateway"]

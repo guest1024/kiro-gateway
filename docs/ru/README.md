@@ -9,8 +9,8 @@
 Сделано с ❤️ от [@Jwadow](https://github.com/jwadow)
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green.svg)](https://fastapi.tiangolo.com/)
+[![Rust 1.75+](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Axum](https://img.shields.io/badge/axum-0.7+-green.svg)](https://github.com/tokio-rs/axum)
 [![Sponsor](https://img.shields.io/badge/💖_Sponsor-Поддержать_разработку-ff69b4)](#-поддержать-проект)
 
 *Используйте модели Claude из Kiro с Claude Code, OpenCode, OpenClaw, Claw Code, Codex app, Cursor, Cline, Roo Code, Kilo Code, Obsidian, OpenAI SDK, LangChain, Continue и другими инструментами, совместимыми с OpenAI или Anthropic*
@@ -77,7 +77,7 @@
 
 ### Предварительные требования
 
-- Python 3.10+
+- Rust 1.75+
 - Одно из следующего:
   - [Kiro IDE](https://kiro.dev/) с авторизованным аккаунтом, ИЛИ
   - [Kiro CLI](https://kiro.dev/cli/) с AWS SSO (AWS IAM Identity Center, OIDC) - бесплатный Builder ID или корпоративный аккаунт
@@ -92,17 +92,17 @@ cd kiro-gateway
 # Или скачайте ZIP: Code → Download ZIP → распакуйте → откройте папку kiro-gateway
 
 # Установите зависимости
-pip install -r requirements.txt
+cargo build --release
 
 # Настройте (см. раздел Конфигурация)
 cp .env.example .env
 # Скопируйте и отредактируйте .env с вашими учётными данными
 
 # Запустите сервер
-python main.py
+./target/release/kiro-gateway
 
 # Или с другим портом (если 8000 занят)
-python main.py --port 9000
+PORT=9000 ./target/release/kiro-gateway
 ```
 
 Сервер будет доступен по адресу `http://localhost:8000`

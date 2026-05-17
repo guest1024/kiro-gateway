@@ -9,8 +9,8 @@
 [@Jwadow](https://github.com/jwadow) が ❤️ を込めて作成
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green.svg)](https://fastapi.tiangolo.com/)
+[![Rust 1.75+](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Axum](https://img.shields.io/badge/axum-0.7+-green.svg)](https://github.com/tokio-rs/axum)
 [![Sponsor](https://img.shields.io/badge/💖_Sponsor-開発を支援-ff69b4)](#-プロジェクトを支援)
 
 *Kiro の Claude モデルを Claude Code、OpenCode、OpenClaw、Claw Code、Codex app、Cursor、Cline、Roo Code、Kilo Code、Obsidian、OpenAI SDK、LangChain、Continue などの OpenAI または Anthropic 互換ツールで使用*
@@ -77,7 +77,7 @@
 
 ### 前提条件
 
-- Python 3.10+
+- Rust 1.75+
 - 以下のいずれか：
   - ログイン済みアカウントの [Kiro IDE](https://kiro.dev/)、または
   - AWS SSO (AWS IAM Identity Center, OIDC) を使用した [Kiro CLI](https://kiro.dev/cli/) - 無料の Builder ID または企業アカウント
@@ -92,17 +92,17 @@ cd kiro-gateway
 # または ZIP をダウンロード：Code → Download ZIP → 解凍 → kiro-gateway フォルダを開く
 
 # 依存関係をインストール
-pip install -r requirements.txt
+cargo build --release
 
 # 設定（設定セクションを参照）
 cp .env.example .env
 # .env をコピーして認証情報を編集
 
 # サーバーを起動
-python main.py
+./target/release/kiro-gateway
 
 # またはカスタムポートで（8000 が使用中の場合）
-python main.py --port 9000
+PORT=9000 ./target/release/kiro-gateway
 ```
 
 サーバーは `http://localhost:8000` で利用可能になります

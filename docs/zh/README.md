@@ -9,8 +9,8 @@
 由 [@Jwadow](https://github.com/jwadow) 用 ❤️ 制作
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green.svg)](https://fastapi.tiangolo.com/)
+[![Rust 1.75+](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Axum](https://img.shields.io/badge/axum-0.7+-green.svg)](https://github.com/tokio-rs/axum)
 [![Sponsor](https://img.shields.io/badge/💖_Sponsor-支持开发-ff69b4)](#-支持项目)
 
 *通过 Claude Code、OpenCode、OpenClaw、Claw Code、Codex app、Cursor、Cline、Roo Code、Kilo Code、Obsidian、OpenAI SDK、LangChain、Continue 和其他兼容 OpenAI 或 Anthropic 的工具使用 Kiro 的 Claude 模型*
@@ -77,7 +77,7 @@
 
 ### 前置要求
 
-- Python 3.10+
+- Rust 1.75+
 - 以下之一：
   - 已登录账户的 [Kiro IDE](https://kiro.dev/)，或
   - 带有 AWS SSO (AWS IAM Identity Center, OIDC) 的 [Kiro CLI](https://kiro.dev/cli/) - 免费 Builder ID 或企业账户
@@ -92,17 +92,17 @@ cd kiro-gateway
 # 或下载 ZIP：Code → Download ZIP → 解压 → 打开 kiro-gateway 文件夹
 
 # 安装依赖
-pip install -r requirements.txt
+cargo build --release
 
 # 配置（参见配置部分）
 cp .env.example .env
 # 复制并编辑 .env 文件，填入您的凭据
 
 # 启动服务器
-python main.py
+./target/release/kiro-gateway
 
 # 或使用自定义端口（如果 8000 被占用）
-python main.py --port 9000
+PORT=9000 ./target/release/kiro-gateway
 ```
 
 服务器将在 `http://localhost:8000` 上可用

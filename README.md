@@ -9,8 +9,8 @@
 Made with ❤️ by [@Jwadow](https://github.com/jwadow)
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green.svg)](https://fastapi.tiangolo.com/)
+[![Rust 1.75+](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Axum](https://img.shields.io/badge/axum-0.7+-green.svg)](https://github.com/tokio-rs/axum)
 [![Sponsor](https://img.shields.io/badge/💖_Sponsor-Support_Development-ff69b4)](#-support-the-project)
 
 *Use Claude models from Kiro with Claude Code, OpenCode, OpenClaw, Claw Code, Codex app, Cursor, Cline, Roo Code, Kilo Code, Obsidian, OpenAI SDK, LangChain, Continue and other OpenAI or Anthropic compatible tools*
@@ -72,12 +72,12 @@ Made with ❤️ by [@Jwadow](https://github.com/jwadow)
 ## 🚀 Quick Start
 
 **Choose your deployment method:**
-- 🐍 **Native Python** - Full control, easy debugging
+- 🦀 **Native Rust** - Single static binary, lowest overhead
 - 🐳 **Docker** - Isolated environment, easy deployment → [jump to Docker](#-docker-deployment)
 
 ### Prerequisites
 
-- Python 3.10+
+- Rust 1.75+ (`rustup install stable`)
 - One of the following:
   - [Kiro IDE](https://kiro.dev/) with logged in account, OR
   - [Kiro CLI](https://kiro.dev/cli/) with AWS SSO (AWS IAM Identity Center, OIDC) - free Builder ID or corporate account
@@ -91,18 +91,18 @@ cd kiro-gateway
 
 # Or download ZIP: Code → Download ZIP → extract → open kiro-gateway folder
 
-# Install dependencies
-pip install -r requirements.txt
-
 # Configure (see Configuration section)
 cp .env.example .env
-# Copy and edit .env with your credentials
+# Edit .env with your credentials
 
-# Start the server
-python main.py
+# Build the release binary
+cargo build --release
+
+# Start the server (reads .env automatically)
+./target/release/kiro-gateway
 
 # Or with custom port (if 8000 is busy)
-python main.py --port 9000
+PORT=9000 ./target/release/kiro-gateway
 ```
 
 The server will be available at `http://localhost:8000`

@@ -1,4 +1,4 @@
-name: Docker Build and Test
+name: CI (Rust) — Build, Test, Docker
 
 on:
   push:
@@ -9,60 +9,60 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  CARGO_TERM_COLOR: always
 
 jobs:
   test:
-    name: Run Tests
+    name: Cargo build + test
     runs-on: ubuntu-latest
-    
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
-      - name: Set up Python 3.10
-        uses: actions/setup-python@v5
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: '3.10'
-          cache: 'pip'
-      
-      - name: Install dependencies
+          components: clippy, rustfmt
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install system deps (libssl, libsqlite3)
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-      
-      - name: Run tests with pytest
-        run: |
-          pytest -v --tb=short
-      
-      - name: Generate coverage report
-        if: success()
-        run: |
-          pip install pytest-cov
-          pytest --cov=kiro --cov-report=xml --cov-report=term
-      
-      - name: Upload coverage to artifacts
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: coverage.xml
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libsqlite3-dev pkg-config
+
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+        continue-on-error: true
+
+      - name: cargo clippy
+        run: cargo clippy --bin kiro-gateway --all-targets -- -D warnings
+        continue-on-error: true
+
+      - name: cargo build --release
+        run: cargo build --release --bin kiro-gateway
+
+      - name: cargo test
+        run: cargo test --bin kiro-gateway --release
 
   build:
-    name: Build and Test Docker Image
+    name: Build & publish Docker image
     runs-on: ubuntu-latest
     needs: test
     permissions:
       contents: read
       packages: write
-      security-events: write  # For uploading Trivy scan results
-    
+      security-events: write
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-      
+
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -70,7 +70,7 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      
+
       - name: Extract metadata for Docker
         id: meta
         uses: docker/metadata-action@v5
@@ -83,12 +83,10 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix={{branch}}-
             type=raw,value=latest,enable={{is_default_branch}}
-      
-      - name: Clean up test artifacts
-        run: |
-          rm -f credentials.json state.json
-          echo "Cleaned up test artifacts (credentials.json, state.json)"
-      
+
+      - name: Clean up runtime artifacts
+        run: rm -f credentials.json state.json
+
       - name: Build Docker image
         uses: docker/build-push-action@v5
         with:
@@ -98,7 +96,7 @@ jobs:
           tags: kiro-gateway:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      
+
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@master
         with:
@@ -106,63 +104,48 @@ jobs:
           format: 'sarif'
           output: 'trivy-results.sarif'
           severity: 'CRITICAL,HIGH'
-          exit-code: '0'  # Don't fail build, just report
-      
-      - name: Upload Trivy results to GitHub Security
+          exit-code: '0'
+
+      - name: Upload Trivy results
         uses: github/codeql-action/upload-sarif@v3
-        if: always()  # Upload even if previous step fails
+        if: always()
         with:
           sarif_file: 'trivy-results.sarif'
           category: 'docker-image'
-      
-      - name: Test Docker image
+
+      - name: Smoke test Docker image
         run: |
-          echo "=== Testing Docker image structure ==="
-          
-          # Test 1: File structure and permissions (verifies our chown fix)
-          docker run --rm kiro-gateway:test sh -c "
-            test -f /app/main.py && \
-            test -d /app/kiro && \
-            test -w /app && \
-            touch /app/test.tmp && rm /app/test.tmp && \
-            echo '✓ File structure and write permissions OK'
-          "
-          
-          # Test 2: Python imports (verifies all dependencies installed)
-          docker run --rm kiro-gateway:test python -c "
-          import kiro
-          import kiro.auth
-          import kiro.account_manager
-          import kiro.config
-          import kiro.routes_openai
-          import kiro.routes_anthropic
-          import fastapi
-          import httpx
-          import loguru
-          import uvicorn
-          print('✓ All critical imports OK')
-          "
-          
-          # Test 3: CLI works (verifies entry point)
-          docker run --rm kiro-gateway:test python main.py --version
-          
-          echo ""
-          echo "========================================="
-          echo "✓ Docker image tests passed"
-          echo "========================================="
-      
+          set -e
+          docker run -d --name kiro-test -p 18000:8000 \
+            -e PROXY_API_KEY=ci-key \
+            -e REFRESH_TOKEN=dummy \
+            kiro-gateway:test
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:18000/health >/dev/null; then
+              echo "health check passed (attempt $i)"
+              docker logs kiro-test
+              docker rm -f kiro-test
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "health check failed after 30s"
+          docker logs kiro-test
+          docker rm -f kiro-test
+          exit 1
+
       - name: Build and push Docker image
         if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v5
         with:
           context: .
-          platforms: linux/amd64,linux/arm64  # Multi-arch support (x86_64 and ARM64)
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      
+
       - name: Image digest
         if: github.event_name != 'pull_request'
         run: echo ${{ steps.meta.outputs.digest }}

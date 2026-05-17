@@ -9,8 +9,8 @@
 Feito com ❤️ por [@Jwadow](https://github.com/jwadow)
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-green.svg)](https://fastapi.tiangolo.com/)
+[![Rust 1.75+](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Axum](https://img.shields.io/badge/axum-0.7+-green.svg)](https://github.com/tokio-rs/axum)
 [![Sponsor](https://img.shields.io/badge/💖_Sponsor-Apoie_o_Desenvolvimento-ff69b4)](#-apoie-o-projeto)
 
 *Use modelos Claude do Kiro com Claude Code, OpenCode, OpenClaw, Claw Code, Codex app, Cursor, Cline, Roo Code, Kilo Code, Obsidian, OpenAI SDK, LangChain, Continue e outras ferramentas compatíveis com OpenAI ou Anthropic*
@@ -77,7 +77,7 @@ Feito com ❤️ por [@Jwadow](https://github.com/jwadow)
 
 ### Pré-requisitos
 
-- Python 3.10+
+- Rust 1.75+
 - Um dos seguintes:
   - [Kiro IDE](https://kiro.dev/) com conta logada, OU
   - [Kiro CLI](https://kiro.dev/cli/) com AWS SSO (AWS IAM Identity Center, OIDC) - Builder ID gratuito ou conta corporativa
@@ -92,17 +92,17 @@ cd kiro-gateway
 # Ou baixe o ZIP: Code → Download ZIP → extraia → abra a pasta kiro-gateway
 
 # Instale as dependências
-pip install -r requirements.txt
+cargo build --release
 
 # Configure (veja a seção Configuração)
 cp .env.example .env
 # Copie e edite o .env com suas credenciais
 
 # Inicie o servidor
-python main.py
+./target/release/kiro-gateway
 
 # Ou com porta personalizada (se 8000 estiver ocupada)
-python main.py --port 9000
+PORT=9000 ./target/release/kiro-gateway
 ```
 
 O servidor estará disponível em `http://localhost:8000`
