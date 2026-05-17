@@ -533,10 +533,36 @@ pub async fn count_tokens(
     State(_state): State<AppState>,
     Json(request): Json<MessagesRequest>,
 ) -> Result<Response> {
+    let input_tokens = estimate_request_tokens(&request);
+
+    tracing::info!(
+        model = %request.model,
+        messages = request.messages.len(),
+        tools = request.tools.as_ref().map(|t| t.len()).unwrap_or(0),
+        input_tokens = input_tokens,
+        "count_tokens request"
+    );
+
+    Ok(Json(serde_json::json!({"input_tokens": input_tokens})).into_response())
+}
+
+/// Anthropic billable-token estimate for a `/v1/messages` request body.
+///
+/// Anthropic's exact tokenizer is proprietary, so we use the same cl100k_base
+/// + 1.15 correction factor as the streaming `usage.input_tokens` path.
+///
+/// Beyond plain text, this also counts pieces the upstream bills but the old
+/// implementation silently dropped (tool definitions, tool_use / tool_result
+/// blocks, plus a per-image base cost of ~85 tokens per Anthropic docs).
+fn estimate_request_tokens(request: &MessagesRequest) -> u32 {
+    use crate::models::anthropic::{ContentBlock, MessageContent, SystemPrompt};
+
+    const IMAGE_BASE_TOKENS: u32 = 85;
+
     let mut msg_pairs: Vec<(&str, String)> = Vec::new();
+    let mut extra_image_tokens: u32 = 0;
 
     if let Some(ref system) = request.system {
-        use crate::models::anthropic::SystemPrompt;
         let text = match system {
             SystemPrompt::Text(s) => s.clone(),
             SystemPrompt::Blocks(blocks) => blocks
@@ -552,33 +578,50 @@ pub async fn count_tokens(
     }
 
     for msg in &request.messages {
-        use crate::models::anthropic::{ContentBlock, MessageContent};
         let text = match &msg.content {
             MessageContent::Text(t) => t.clone(),
-            MessageContent::Blocks(blocks) => blocks
-                .iter()
-                .filter_map(|b| match b {
-                    ContentBlock::Text { text, .. } => Some(text.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
+            MessageContent::Blocks(blocks) => {
+                let mut parts: Vec<String> = Vec::with_capacity(blocks.len());
+                for block in blocks {
+                    match block {
+                        ContentBlock::Text { text, .. } => parts.push(text.clone()),
+                        ContentBlock::Image { .. } => {
+                            extra_image_tokens =
+                                extra_image_tokens.saturating_add(IMAGE_BASE_TOKENS);
+                        }
+                        ContentBlock::ToolUse { name, input, .. } => {
+                            let serialized = serde_json::to_string(input).unwrap_or_default();
+                            parts.push(format!("{}({})", name, serialized));
+                        }
+                        ContentBlock::ToolResult { content, .. } => {
+                            parts.push(content.clone());
+                        }
+                    }
+                }
+                parts.join("\n")
+            }
         };
         msg_pairs.push((&msg.role, text));
     }
 
+    if let Some(tools) = request.tools.as_ref() {
+        for tool in tools {
+            let mut buf = String::new();
+            buf.push_str(&tool.name);
+            buf.push('\n');
+            if let Some(ref desc) = tool.description {
+                buf.push_str(desc);
+                buf.push('\n');
+            }
+            if let Ok(schema) = serde_json::to_string(&tool.input_schema) {
+                buf.push_str(&schema);
+            }
+            msg_pairs.push(("tool", buf));
+        }
+    }
+
     let pairs_ref: Vec<(&str, &str)> = msg_pairs.iter().map(|(r, c)| (*r, c.as_str())).collect();
-
-    let input_tokens = crate::tokenizer::count_messages_tokens(&pairs_ref);
-
-    tracing::info!(
-        model = %request.model,
-        messages = request.messages.len(),
-        input_tokens = input_tokens,
-        "count_tokens request"
-    );
-
-    Ok(Json(serde_json::json!({"input_tokens": input_tokens})).into_response())
+    crate::tokenizer::count_messages_tokens(&pairs_ref).saturating_add(extra_image_tokens)
 }
 
 fn inject_truncation_recovery_anthropic(
@@ -620,4 +663,218 @@ fn inject_truncation_recovery_anthropic(
     }
 
     request
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::anthropic::{
+        ContentBlock, Message, MessageContent, MessagesRequest, SystemBlock, SystemPrompt, Tool,
+    };
+
+    fn base_request() -> MessagesRequest {
+        MessagesRequest {
+            model: "claude-sonnet-4-5".to_string(),
+            messages: vec![],
+            max_tokens: 100,
+            system: None,
+            temperature: None,
+            stream: false,
+            tools: None,
+            thinking: None,
+        }
+    }
+
+    #[test]
+    fn test_estimate_simple_text_message() {
+        let mut req = base_request();
+        req.messages.push(Message {
+            role: "user".to_string(),
+            content: MessageContent::Text("Hello, world!".to_string()),
+        });
+
+        let count = estimate_request_tokens(&req);
+        assert!(count > 0, "must count text content");
+        assert!(count < 50, "short message should stay small");
+    }
+
+    #[test]
+    fn test_estimate_system_prompt_text_form() {
+        let mut req = base_request();
+        req.system = Some(SystemPrompt::Text("You are helpful".to_string()));
+        req.messages.push(Message {
+            role: "user".to_string(),
+            content: MessageContent::Text("hi".to_string()),
+        });
+
+        let with_system = estimate_request_tokens(&req);
+
+        req.system = None;
+        let without_system = estimate_request_tokens(&req);
+
+        assert!(
+            with_system > without_system,
+            "system prompt must contribute tokens (with={}, without={})",
+            with_system,
+            without_system
+        );
+    }
+
+    #[test]
+    fn test_estimate_system_prompt_block_form() {
+        let mut req = base_request();
+        req.system = Some(SystemPrompt::Blocks(vec![
+            SystemBlock {
+                block_type: "text".to_string(),
+                text: "primary system prompt".to_string(),
+                cache_control: None,
+            },
+            SystemBlock {
+                block_type: "text".to_string(),
+                text: "additional context".to_string(),
+                cache_control: None,
+            },
+        ]));
+        req.messages.push(Message {
+            role: "user".to_string(),
+            content: MessageContent::Text("hi".to_string()),
+        });
+
+        let count = estimate_request_tokens(&req);
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn test_estimate_counts_tools() {
+        let mut req = base_request();
+        req.messages.push(Message {
+            role: "user".to_string(),
+            content: MessageContent::Text("weather?".to_string()),
+        });
+
+        let without_tools = estimate_request_tokens(&req);
+
+        req.tools = Some(vec![Tool {
+            name: "get_weather".to_string(),
+            description: Some("Get weather for a city".to_string()),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {"city": {"type": "string"}}
+            }),
+            cache_control: None,
+        }]);
+        let with_tools = estimate_request_tokens(&req);
+
+        assert!(
+            with_tools > without_tools,
+            "tool definitions must be billed (with={}, without={})",
+            with_tools,
+            without_tools
+        );
+    }
+
+    #[test]
+    fn test_estimate_counts_tool_use_block() {
+        let mut req = base_request();
+        req.messages.push(Message {
+            role: "assistant".to_string(),
+            content: MessageContent::Blocks(vec![ContentBlock::ToolUse {
+                id: "toolu_1".to_string(),
+                name: "get_weather".to_string(),
+                input: serde_json::json!({"city": "Shanghai", "units": "celsius"}),
+            }]),
+        });
+
+        let count = estimate_request_tokens(&req);
+        assert!(
+            count > 0,
+            "tool_use blocks must contribute tokens (got {})",
+            count
+        );
+    }
+
+    #[test]
+    fn test_estimate_counts_tool_result_block() {
+        let mut req = base_request();
+        req.messages.push(Message {
+            role: "user".to_string(),
+            content: MessageContent::Blocks(vec![ContentBlock::ToolResult {
+                tool_use_id: "toolu_1".to_string(),
+                content: "Shanghai: 22 celsius, sunny".to_string(),
+                is_error: None,
+            }]),
+        });
+
+        let count = estimate_request_tokens(&req);
+        assert!(count > 0, "tool_result content must be billed");
+    }
+
+    #[test]
+    fn test_estimate_counts_image_base_cost() {
+        let mut req = base_request();
+        req.messages.push(Message {
+            role: "user".to_string(),
+            content: MessageContent::Blocks(vec![ContentBlock::Text {
+                text: "what is in this image?".to_string(),
+                cache_control: None,
+            }]),
+        });
+        let text_only = estimate_request_tokens(&req);
+
+        req.messages[0].content = MessageContent::Blocks(vec![
+            ContentBlock::Text {
+                text: "what is in this image?".to_string(),
+                cache_control: None,
+            },
+            ContentBlock::Image {
+                source: crate::models::anthropic::ImageSource {
+                    source_type: "base64".to_string(),
+                    media_type: "image/png".to_string(),
+                    data: "AAAA".to_string(),
+                },
+                cache_control: None,
+            },
+        ]);
+        let with_image = estimate_request_tokens(&req);
+
+        assert!(
+            with_image >= text_only + 80,
+            "image must add ~85 base tokens (text_only={}, with_image={})",
+            text_only,
+            with_image
+        );
+    }
+
+    #[test]
+    fn test_estimate_empty_request() {
+        let req = base_request();
+        let count = estimate_request_tokens(&req);
+        assert!(
+            count < 10,
+            "empty request should be near zero (got {})",
+            count
+        );
+    }
+
+    #[test]
+    fn test_estimate_mixed_blocks_in_one_message() {
+        let mut req = base_request();
+        req.messages.push(Message {
+            role: "assistant".to_string(),
+            content: MessageContent::Blocks(vec![
+                ContentBlock::Text {
+                    text: "Let me check.".to_string(),
+                    cache_control: None,
+                },
+                ContentBlock::ToolUse {
+                    id: "toolu_1".to_string(),
+                    name: "search".to_string(),
+                    input: serde_json::json!({"q": "rust async"}),
+                },
+            ]),
+        });
+
+        let count = estimate_request_tokens(&req);
+        assert!(count > 0);
+    }
 }
